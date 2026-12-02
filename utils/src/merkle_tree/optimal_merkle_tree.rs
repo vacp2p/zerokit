@@ -232,14 +232,13 @@ where
         let mut witness = Vec::<(H::Scalar, u8)>::with_capacity(self.depth);
         let mut i = index;
         let mut depth = self.depth;
-        loop {
+        // Depth 0 is a single leaf that is the root: return an empty proof, matching
+        // `FullMerkleTree` (the previous do-while style loop underflowed `depth`).
+        while depth > 0 {
             i ^= 1;
             witness.push((self.get_node(depth, i), (1 - (i & 1)) as u8));
             i >>= 1;
             depth -= 1;
-            if depth == 0 {
-                break;
-            }
         }
         if i != 0 {
             Err(ZerokitMerkleTreeError::Invariant(

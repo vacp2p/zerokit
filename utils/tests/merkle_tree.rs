@@ -706,6 +706,27 @@ mod test {
     }
 
     #[test]
+    fn test_depth_zero_proof() {
+        // Depth 0: one leaf that is the root. Both backends must return an empty proof.
+        let leaf = TestFr::from(7u32);
+
+        let mut tree_full = default_full_merkle_tree(0);
+        tree_full.set(0, leaf).unwrap();
+        let proof_full = tree_full.proof(0).unwrap();
+        assert_eq!(proof_full.length(), 0);
+        assert!(tree_full.verify(&leaf, &proof_full).unwrap());
+        assert_eq!(proof_full.compute_root_from(&leaf), tree_full.root());
+
+        let mut tree_opt = default_optimal_merkle_tree(0);
+        tree_opt.set(0, leaf).unwrap();
+        assert_eq!(tree_opt.root(), leaf);
+        let proof_opt = tree_opt.proof(0).unwrap();
+        assert_eq!(proof_opt.length(), 0);
+        assert!(tree_opt.verify(&leaf, &proof_opt).unwrap());
+        assert_eq!(proof_opt.compute_root_from(&leaf), tree_opt.root());
+    }
+
+    #[test]
     fn test_verify_proof_length_mismatch() {
         let tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
         let leaf = TestFr::from(1u32);
