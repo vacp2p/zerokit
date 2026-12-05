@@ -202,7 +202,7 @@ where
         let index = self.capacity() + start - 1;
         leaves.enumerate().for_each(|(offset, hash)| {
             self.nodes[index + offset] = hash;
-            self.cached_leaves_indices[start + offset] = 1;
+            self.cached_leaves_indices[start + offset] = u8::from(hash != self.default_leaf);
         });
         if leaf_count != 0 {
             self.update_hashes(index, index + (leaf_count - 1))?;
@@ -250,6 +250,13 @@ where
         let default_leaf = self.default_leaf;
         self.set(index, default_leaf)?;
         self.cached_leaves_indices[index] = 0;
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<(), Self::Error> {
+        let metadata = std::mem::take(&mut self.metadata);
+        *self = Self::new(self.depth, self.default_leaf, Self::Config::default())?;
+        self.metadata = metadata;
         Ok(())
     }
 

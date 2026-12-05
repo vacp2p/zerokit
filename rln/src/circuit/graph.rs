@@ -3,7 +3,9 @@ use std::sync::{Arc, LazyLock};
 
 use super::{
     error::GraphReadError,
-    iden3calc::{graph::Node, storage::deserialize_witnesscalc_graph, InputSignalsInfo},
+    iden3calc::{
+        get_inputs_size, graph::Node, storage::deserialize_witnesscalc_graph, InputSignalsInfo,
+    },
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::{DEFAULT_MAX_OUT, DEFAULT_TREE_DEPTH};
@@ -20,7 +22,8 @@ const GRAPH_BYTES_MULTI: &[u8] =
 static GRAPH_SINGLE: LazyLock<Arc<Graph>> = LazyLock::new(|| {
     Arc::new(
         graph_from_raw(GRAPH_BYTES_SINGLE, Some(DEFAULT_TREE_DEPTH), None)
-            .expect("Default Single graph must be valid"),
+            .expect("Default Single graph must be valid")
+            .with_default_max_user_message_limit(),
     )
 });
 
@@ -32,7 +35,8 @@ static GRAPH_MULTI: LazyLock<Arc<Graph>> = LazyLock::new(|| {
             Some(DEFAULT_TREE_DEPTH),
             Some(DEFAULT_MAX_OUT),
         )
-        .expect("Default Multi graph must be valid"),
+        .expect("Default Multi graph must be valid")
+        .with_default_max_user_message_limit(),
     )
 });
 
@@ -48,7 +52,8 @@ const GRAPH_BYTES_POSEIDON2_MULTI: &[u8] =
 static GRAPH_POSEIDON2_SINGLE: LazyLock<Arc<Graph>> = LazyLock::new(|| {
     Arc::new(
         graph_from_raw(GRAPH_BYTES_POSEIDON2_SINGLE, Some(DEFAULT_TREE_DEPTH), None)
-            .expect("Default Poseidon2 Single graph must be valid"),
+            .expect("Default Poseidon2 Single graph must be valid")
+            .with_default_max_user_message_limit(),
     )
 });
 
@@ -60,9 +65,14 @@ static GRAPH_POSEIDON2_MULTI: LazyLock<Arc<Graph>> = LazyLock::new(|| {
             Some(DEFAULT_TREE_DEPTH),
             Some(DEFAULT_MAX_OUT),
         )
-        .expect("Default Poseidon2 Multi graph must be valid"),
+        .expect("Default Poseidon2 Multi graph must be valid")
+        .with_default_max_user_message_limit(),
     )
 });
+
+/// Largest `user_message_limit` the embedded circuits range-check (`LIMIT_BIT_SIZE` is 16).
+#[cfg(not(target_arch = "wasm32"))]
+const DEFAULT_MAX_USER_MESSAGE_LIMIT: u64 = 1 << 16;
 
 /// Witness calculator graph.
 ///
@@ -75,6 +85,46 @@ pub struct Graph {
     pub(crate) input_mapping: InputSignalsInfo,
     pub(crate) tree_depth: usize,
     pub(crate) max_out: usize,
+    pub(crate) max_user_message_limit: Option<u64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Graph {
+    /// Sets the `user_message_limit` range of the embedded circuits
+    fn with_default_max_user_message_limit(mut self) -> Self {
+        self.max_user_message_limit = Some(DEFAULT_MAX_USER_MESSAGE_LIMIT);
+        self
+    }
+}
+
+/// Checks that every node operand, witness signal and input range stays inside the graph
+fn validate_graph(
+    nodes: &[Node],
+    signals: &[usize],
+    input_mapping: &InputSignalsInfo,
+) -> Result<(), GraphReadError> {
+    let input_count = get_inputs_size(nodes);
+    for (position, node) in nodes.iter().enumerate() {
+        let is_valid = match *node {
+            Node::Input(index) => index < input_count,
+            Node::Constant(_) | Node::MontConstant(_) => true,
+            Node::UnoOp(_, a) => a < position,
+            Node::Op(_, a, b) => a < position && b < position,
+            Node::TresOp(_, a, b, c) => a < position && b < position && c < position,
+        };
+        if !is_valid {
+            return Err(GraphReadError::InvalidNode(position));
+        }
+    }
+    if let Some(&signal) = signals.iter().find(|&&signal| signal >= nodes.len()) {
+        return Err(GraphReadError::InvalidSignal(signal));
+    }
+    for (name, &(offset, len)) in input_mapping {
+        if !matches!(offset.checked_add(len), Some(end) if end <= input_count) {
+            return Err(GraphReadError::InvalidInput(name.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// Parses the witness calculator graph from raw bytes
@@ -89,6 +139,7 @@ pub fn graph_from_raw(
 
     let (nodes, signals, input_mapping) =
         deserialize_witnesscalc_graph(std::io::Cursor::new(graph_data))?;
+    validate_graph(&nodes, &signals, &input_mapping)?;
 
     let tree_depth = {
         let (_, depth) = input_mapping
@@ -130,6 +181,7 @@ pub fn graph_from_raw(
         input_mapping,
         tree_depth,
         max_out,
+        max_user_message_limit: None,
     })
 }
 
@@ -185,6 +237,64 @@ mod test {
         .err()
         .unwrap();
         assert!(matches!(err, GraphReadError::MaxOutMismatch { .. }));
+    }
+
+    #[test]
+    fn test_invalid_graph_rejected() {
+        use super::super::iden3calc::graph::{Operation, UnoOperation};
+
+        let nodes = vec![
+            Node::Input(0),
+            Node::Input(1),
+            Node::Op(Operation::Add, 0, 1),
+        ];
+        let input_mapping = InputSignalsInfo::from([("x".to_string(), (0, 2))]);
+        assert!(validate_graph(&nodes, &[2], &input_mapping).is_ok());
+
+        // Operand at or after its own node fails
+        let mut invalid_nodes = nodes.clone();
+        invalid_nodes[2] = Node::Op(Operation::Add, 0, 2);
+        assert!(matches!(
+            validate_graph(&invalid_nodes, &[2], &input_mapping),
+            Err(GraphReadError::InvalidNode(2))
+        ));
+        invalid_nodes[2] = Node::UnoOp(UnoOperation::Neg, 3);
+        assert!(matches!(
+            validate_graph(&invalid_nodes, &[2], &input_mapping),
+            Err(GraphReadError::InvalidNode(2))
+        ));
+
+        // Input outside the inputs buffer fails
+        let mut invalid_nodes = nodes.clone();
+        invalid_nodes.push(Node::Input(2));
+        assert!(matches!(
+            validate_graph(&invalid_nodes, &[2], &input_mapping),
+            Err(GraphReadError::InvalidNode(3))
+        ));
+
+        // Witness signal outside the nodes fails
+        assert!(matches!(
+            validate_graph(&nodes, &[3], &input_mapping),
+            Err(GraphReadError::InvalidSignal(3))
+        ));
+
+        // Input range outside the inputs buffer fails
+        let invalid_input_mapping = InputSignalsInfo::from([("x".to_string(), (1, 2))]);
+        assert!(matches!(
+            validate_graph(&nodes, &[2], &invalid_input_mapping),
+            Err(GraphReadError::InvalidInput(_))
+        ));
+        let invalid_input_mapping = InputSignalsInfo::from([("x".to_string(), (usize::MAX, 2))]);
+        assert!(matches!(
+            validate_graph(&nodes, &[2], &invalid_input_mapping),
+            Err(GraphReadError::InvalidInput(_))
+        ));
+
+        // A node count larger than the remaining bytes must be rejected
+        let mut graph_data = GRAPH_BYTES_SINGLE.to_vec();
+        let node_count_end = b"wtns.graph.001".len() + 8;
+        graph_data[node_count_end - 8..node_count_end].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(graph_from_raw(&graph_data, None, None).is_err());
     }
 
     #[test]

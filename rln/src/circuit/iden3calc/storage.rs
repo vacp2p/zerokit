@@ -248,8 +248,8 @@ fn read_message<R: Read, M: Message + std::default::Default>(
     rw: &mut WriteBackReader<R>,
 ) -> std::io::Result<M> {
     let ln = read_message_length(rw)?;
-    let mut buf = vec![0u8; ln];
-    let bytes_read = rw.read(&mut buf)?;
+    let mut buf = Vec::new();
+    let bytes_read = rw.take(ln as u64).read_to_end(&mut buf)?;
     if bytes_read != ln {
         return Err(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
@@ -278,7 +278,7 @@ pub(crate) fn deserialize_witnesscalc_graph(
     }
 
     let nodes_num = br.read_u64::<LittleEndian>()?;
-    let mut nodes = Vec::with_capacity(nodes_num as usize);
+    let mut nodes = Vec::new();
     for _ in 0..nodes_num {
         let n: proto::Node = read_message(&mut br)?;
         nodes.push(n.try_into()?);

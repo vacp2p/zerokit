@@ -7,6 +7,7 @@ use ark_ff::{BigInt, BigInteger, One, PrimeField, Zero};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use ruint::{aliases::U256, uint};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::proto;
 use crate::circuit::Fr;
@@ -247,7 +248,7 @@ pub(crate) fn evaluate(
     outputs: &[usize],
 ) -> Result<Vec<Fr>, String> {
     // Evaluate the graph.
-    let mut values = Vec::with_capacity(nodes.len());
+    let mut values = Zeroizing::new(Vec::with_capacity(nodes.len()));
     for &node in nodes.iter() {
         let value = match node {
             Node::Constant(c) => u256_to_fr(&c)?,
@@ -274,7 +275,7 @@ pub(crate) fn evaluate_partial(
     inputs: &[Option<U256>],
     outputs: &[usize],
 ) -> Result<Vec<Option<Fr>>, String> {
-    let mut values = Vec::with_capacity(nodes.len());
+    let mut values = Zeroizing::new(Vec::with_capacity(nodes.len()));
     for &node in nodes.iter() {
         let value = match node {
             Node::Constant(c) => Some(u256_to_fr(&c)?),

@@ -140,9 +140,40 @@ fn read_arkzkey_from_bytes_uncompressed(arkzkey_data: &[u8]) -> Result<Zkey, ZKe
         b: serialized_constraint_matrices.b.data,
         c: serialized_constraint_matrices.c.data,
     };
+    validate_zkey(&proving_key, &constraint_matrices)?;
     let zkey = (proving_key, constraint_matrices);
 
     Ok(zkey)
+}
+
+/// Checks that the proving key and the constraint matrices have the sizes of one circuit
+fn validate_zkey(
+    proving_key: &ProvingKey,
+    matrices: &ConstraintMatrices<Fr>,
+) -> Result<(), ZKeyReadError> {
+    // The constant `1` is counted in both variable counts.
+    let variable_count = (matrices.num_instance_variables + matrices.num_witness_variables)
+        .checked_sub(1)
+        .ok_or(ZKeyReadError::InvalidStructure)?;
+    let is_valid = proving_key.vk.gamma_abc_g1.len() == matrices.num_instance_variables
+        && proving_key.a_query.len() == variable_count
+        && proving_key.b_g1_query.len() == variable_count
+        && proving_key.b_g2_query.len() == variable_count
+        && proving_key.l_query.len() + matrices.num_instance_variables == variable_count
+        && matrices.a.len() == matrices.num_constraints
+        && matrices.b.len() == matrices.num_constraints
+        && [&matrices.a, &matrices.b, &matrices.c]
+            .iter()
+            .all(|matrix| {
+                matrix
+                    .iter()
+                    .flatten()
+                    .all(|&(_, index)| index < variable_count)
+            });
+    if !is_valid {
+        return Err(ZKeyReadError::InvalidStructure);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -156,5 +187,41 @@ mod test {
 
         let err = read_arkzkey_from_bytes_uncompressed(&[]).unwrap_err();
         assert!(matches!(err, ZKeyReadError::EmptyBytes));
+    }
+
+    #[test]
+    fn test_invalid_zkey_structure_rejected() {
+        let (proving_key, matrices) = (**default_zkey_single()).clone();
+        assert!(validate_zkey(&proving_key, &matrices).is_ok());
+
+        // Matrix index outside the circuit variables fails
+        let mut invalid_matrices = matrices.clone();
+        invalid_matrices.a[0].push((Fr::from(1), proving_key.a_query.len()));
+        assert!(matches!(
+            validate_zkey(&proving_key, &invalid_matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
+
+        // Constraint count different from the matrix rows fails
+        let mut invalid_matrices = matrices.clone();
+        invalid_matrices.num_constraints += 1;
+        assert!(matches!(
+            validate_zkey(&proving_key, &invalid_matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
+
+        // Proving key sized for another circuit fails
+        let mut invalid_proving_key = proving_key.clone();
+        invalid_proving_key.vk.gamma_abc_g1.pop();
+        assert!(matches!(
+            validate_zkey(&invalid_proving_key, &matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
+        let mut invalid_proving_key = proving_key.clone();
+        invalid_proving_key.a_query.clear();
+        assert!(matches!(
+            validate_zkey(&invalid_proving_key, &matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
     }
 }

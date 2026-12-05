@@ -144,6 +144,36 @@ mod test {
         let invalid_json = format!(r#"{{"temporary": true, "path": "{}"}}"#, existing_path);
         let result: Result<PmTreeSledConfig, _> = invalid_json.parse();
         assert!(result.is_err());
+
+        // Unknown key, unknown mode and wrong value type fail
+        for invalid_json in [
+            r#"{"temporay": false}"#,
+            r#"{"mode": "Fast"}"#,
+            r#"{"temporary": "false"}"#,
+        ] {
+            assert!(invalid_json.parse::<PmTreeSledConfig>().is_err());
+        }
+    }
+
+    #[test]
+    fn test_pmtree_config_path_is_persistent() {
+        let temp_dir = TempDir::new().unwrap();
+        let db_path = temp_dir.path().join("test.db");
+        let json = format!(r#"{{"path": "{}"}}"#, db_path.display());
+
+        for config in [
+            json.parse::<PmTreeSledConfig>().unwrap(),
+            PmTreeSledConfig::new().path(db_path).build().unwrap(),
+        ] {
+            let mut tree =
+                PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+            tree.update_next(Fr::from(1)).unwrap();
+            tree.close().unwrap();
+            drop(tree);
+
+            let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+            assert_ne!(tree.leaves_set(), 0);
+        }
     }
 
     #[test]
@@ -280,7 +310,8 @@ mod test {
         tree.set_range(1, leaves.into_iter()).unwrap();
         assert_eq!(tree.get(1).unwrap(), Fr::from(0));
         assert_eq!(tree.get(4).unwrap(), Fr::from(3));
-        assert_eq!(tree.get_empty_leaves_indices(), vec![0]);
+        // Leaf 1 is set to the default value, so it counts as empty
+        assert_eq!(tree.get_empty_leaves_indices(), vec![0, 1]);
     }
 
     #[test]
@@ -484,6 +515,13 @@ mod test {
         assert!(empty.contains(&0));
         assert!(empty.contains(&1));
         assert!(!empty.contains(&2));
+
+        // A leaf set to the default value counts as empty
+        tree.set(3, Fr::from(0)).unwrap();
+        tree.set_range(4, [Fr::from(0), Fr::from(5)].into_iter())
+            .unwrap();
+        tree.update_next(Fr::from(0)).unwrap();
+        assert_eq!(tree.get_empty_leaves_indices(), vec![0, 1, 3, 4, 6]);
     }
 
     #[test]
@@ -720,6 +758,62 @@ mod test {
             assert_eq!(tree.depth(), 32);
             assert_eq!(tree.capacity(), 1usize << 32);
         }
+    }
+
+    #[test]
+    fn test_pmtree_reset_reopen() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = persistent_config(temp_dir.path().join("test.db"));
+        let empty_root = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH)
+            .unwrap()
+            .root();
+
+        let new_root = {
+            let mut tree =
+                PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+            tree.set_range(0, (1..6u8).map(Fr::from)).unwrap();
+            tree.set_metadata(b"metadata").unwrap();
+
+            tree.reset().unwrap();
+            assert_eq!(tree.leaves_set(), 0);
+            assert_eq!(tree.root(), empty_root);
+            assert!(tree.get_empty_leaves_indices().is_empty());
+            assert_eq!(tree.metadata().unwrap(), b"metadata");
+
+            tree.set_range(0, (7..9u8).map(Fr::from)).unwrap();
+            tree.close().unwrap();
+            tree.root()
+        };
+
+        let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+        assert_eq!(tree.leaves_set(), 2);
+        assert_eq!(tree.root(), new_root);
+        assert_eq!(tree.get(0).unwrap(), Fr::from(7));
+        assert_eq!(tree.get(2).unwrap(), Fr::ZERO);
+        assert_eq!(tree.metadata().unwrap(), b"metadata");
+    }
+
+    #[test]
+    fn test_pmtree_init_tree_with_leaves_reopen() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = persistent_config(temp_dir.path().join("test.db"));
+
+        let new_root = {
+            let tree =
+                PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+            let mut rln = RLNBuilder::stateful().tree(tree).build();
+            rln.set_leaves_from(0, (1..6u8).map(Fr::from).collect())
+                .unwrap();
+            rln.init_tree_with_leaves((7..9u8).map(Fr::from).collect())
+                .unwrap();
+            assert_eq!(rln.leaves_set(), 2);
+            rln.close().unwrap();
+            rln.get_root()
+        };
+
+        let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+        assert_eq!(tree.leaves_set(), 2);
+        assert_eq!(tree.root(), new_root);
     }
 
     #[test]

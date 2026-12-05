@@ -29,6 +29,8 @@ impl IdentityKeys {
 
     /// Generates a deterministic RLN identity from a seed using the protocol hash `H` and the
     /// provided RNG `R`.
+    ///
+    /// Warning: the same seed gives the same identity secret for every protocol hash `H`
     pub fn generate_seeded<H: ZerokitHasher<Scalar = Fr>, R: Rng + CryptoRng + SeedableRng>(
         signal: &[u8],
     ) -> Self {
@@ -85,6 +87,8 @@ impl ExtendedIdentityKeys {
 
     /// Generates a deterministic extended RLN identity from a seed using the protocol hash `H`
     /// and the provided RNG `R`.
+    ///
+    /// Warning: the same seed gives the same trapdoor and nullifier for every protocol hash `H`
     pub fn generate_seeded<H: ZerokitHasher<Scalar = Fr>, R: Rng + CryptoRng + SeedableRng>(
         signal: &[u8],
     ) -> Self {

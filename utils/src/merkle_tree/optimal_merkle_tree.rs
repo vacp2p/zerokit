@@ -154,7 +154,7 @@ where
         self.nodes.insert((self.depth, index), leaf);
         self.update_hashes(index, 1)?;
         self.next_index = max(self.next_index, index + 1);
-        self.cached_leaves_indices[index] = 1;
+        self.cached_leaves_indices[index] = u8::from(leaf != self.default_leaf);
         Ok(())
     }
 
@@ -172,9 +172,12 @@ where
         if end > self.capacity() {
             return Err(ZerokitMerkleTreeError::RangeTooLarge);
         }
+        if leaf_count == 0 {
+            return Ok(());
+        }
         for (i, leaf) in leaves.enumerate() {
             self.nodes.insert((self.depth, start + i), leaf);
-            self.cached_leaves_indices[start + i] = 1;
+            self.cached_leaves_indices[start + i] = u8::from(leaf != self.default_leaf);
         }
         self.update_hashes(start, leaf_count)?;
         self.next_index = max(self.next_index, start + leaf_count);
@@ -224,6 +227,13 @@ where
         Ok(())
     }
 
+    fn reset(&mut self) -> Result<(), Self::Error> {
+        self.nodes.clear();
+        self.cached_leaves_indices.fill(0);
+        self.next_index = 0;
+        Ok(())
+    }
+
     /// Computes a merkle proof the leaf at the specified index
     fn proof(&self, index: usize) -> Result<Self::Proof, Self::Error> {
         if index >= self.capacity() {
@@ -232,14 +242,11 @@ where
         let mut witness = Vec::<(H::Scalar, u8)>::with_capacity(self.depth);
         let mut i = index;
         let mut depth = self.depth;
-        loop {
+        while depth > 0 {
             i ^= 1;
             witness.push((self.get_node(depth, i), (1 - (i & 1)) as u8));
             i >>= 1;
             depth -= 1;
-            if depth == 0 {
-                break;
-            }
         }
         if i != 0 {
             Err(ZerokitMerkleTreeError::Invariant(
@@ -344,8 +351,8 @@ where
                 self.nodes.insert(parent, hash);
             }
 
-            // Move up one level in the tree
-            current_index >>= 1;
+            // Move up one level in the tree, rounding down to include the left sibling in the pair
+            current_index = (current_index >> 1) & !1;
             current_index_max = (current_index_max + 1) >> 1;
             current_depth -= 1;
         }

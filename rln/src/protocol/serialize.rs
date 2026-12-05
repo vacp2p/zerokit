@@ -47,6 +47,48 @@ const FR_LIMB_BYTE_SIZE: usize = 8;
 /// Byte size of the `u64` big-endian length prefix written before a variable-length vector.
 const VEC_LEN_BYTE_SIZE: usize = 8;
 
+/// Maximum capacity preallocated from a vector length prefix, longer vectors grow while read.
+const MAX_VEC_PREALLOC: usize = 1024;
+
+/// Reads exactly `count` bytes from `reader`.
+fn read_bytes<R>(reader: R, count: usize) -> std::io::Result<Vec<u8>>
+where
+    R: Read,
+{
+    let mut bytes = Vec::with_capacity(count.min(MAX_VEC_PREALLOC));
+    reader.take(count as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != count {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(bytes)
+}
+
+/// Deserializes a `Vec<T>` in arkworks' little-endian format, capping the preallocation.
+pub(crate) fn deserialize_vec_with_mode<T, R>(
+    mut reader: R,
+    compress: Compress,
+    validate: Validate,
+) -> Result<Vec<T>, ArkSerializationError>
+where
+    T: CanonicalDeserialize,
+    R: Read,
+{
+    let count = usize::try_from(u64::deserialize_with_mode(&mut reader, compress, validate)?)
+        .map_err(|_| ArkSerializationError::NotEnoughSpace)?;
+    let mut values = Vec::with_capacity(count.min(MAX_VEC_PREALLOC));
+    for _ in 0..count {
+        values.push(T::deserialize_with_mode(
+            &mut reader,
+            compress,
+            Validate::No,
+        )?);
+    }
+    if let Validate::Yes = validate {
+        T::batch_check(values.iter())?;
+    }
+    Ok(values)
+}
+
 /// Big-endian canonical serialization, mirroring arkworks' little-endian `CanonicalSerialize`.
 pub trait CanonicalSerializeBE {
     /// The error type returned by [`Self::serialize`].
@@ -170,7 +212,7 @@ impl CanonicalDeserializeBE for Vec<Fr> {
         let mut len_buf = [0u8; VEC_LEN_BYTE_SIZE];
         reader.read_exact(&mut len_buf)?;
         let count = usize::try_from(u64::from_be_bytes(len_buf))?;
-        let mut result = Vec::with_capacity(count);
+        let mut result = Vec::with_capacity(count.min(MAX_VEC_PREALLOC));
         for _ in 0..count {
             result.push(Fr::deserialize(&mut reader)?);
         }
@@ -215,9 +257,7 @@ impl CanonicalDeserializeBE for Vec<u8> {
         let mut len_buf = [0u8; VEC_LEN_BYTE_SIZE];
         reader.read_exact(&mut len_buf)?;
         let count = usize::try_from(u64::from_be_bytes(len_buf))?;
-        let mut result = vec![0u8; count];
-        reader.read_exact(&mut result)?;
-        Ok(result)
+        Ok(read_bytes(reader, count)?)
     }
 }
 
@@ -245,9 +285,7 @@ impl CanonicalDeserializeBE for Vec<bool> {
         let mut len_buf = [0u8; VEC_LEN_BYTE_SIZE];
         reader.read_exact(&mut len_buf)?;
         let count = usize::try_from(u64::from_be_bytes(len_buf))?;
-        let mut result = vec![0u8; count];
-        reader.read_exact(&mut result)?;
-        result
+        read_bytes(reader, count)?
             .into_iter()
             .map(|b| match b {
                 0 => Ok(false),
@@ -255,6 +293,28 @@ impl CanonicalDeserializeBE for Vec<bool> {
                 _ => Err(SerializationError::NonCanonicalBool(b)),
             })
             .collect()
+    }
+}
+
+impl Valid for RLNMerkleProof {
+    fn check(&self) -> Result<(), ArkSerializationError> {
+        self.path_elements.check()?;
+        self.identity_path_index.check()
+    }
+}
+
+impl CanonicalDeserialize for RLNMerkleProof {
+    fn deserialize_with_mode<R: Read>(
+        mut reader: R,
+        compress: Compress,
+        validate: Validate,
+    ) -> Result<Self, ArkSerializationError> {
+        let path_elements = deserialize_vec_with_mode(&mut reader, compress, validate)?;
+        let identity_path_index = deserialize_vec_with_mode(&mut reader, compress, validate)?;
+        Ok(Self {
+            path_elements,
+            identity_path_index,
+        })
     }
 }
 
@@ -281,9 +341,8 @@ impl CanonicalDeserialize for RLNWitnessInputSingle {
         // Fields are deserialized unchecked; the trailing `check` below covers them.
         let identity_secret = SecretFr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let user_message_limit = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let path_elements = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let identity_path_index =
-            Vec::<u8>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let path_elements = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
+        let identity_path_index = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let x = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let external_nullifier = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let message_id = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
@@ -327,14 +386,12 @@ impl CanonicalDeserialize for RLNWitnessInputMulti {
         // Fields are deserialized unchecked; the trailing `check` below covers them.
         let identity_secret = SecretFr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let user_message_limit = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let path_elements = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let identity_path_index =
-            Vec::<u8>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let path_elements = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
+        let identity_path_index = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let x = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let external_nullifier = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let message_ids = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let selector_used =
-            Vec::<bool>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let message_ids = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
+        let selector_used = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let value = Self {
             identity_secret,
             user_message_limit,
@@ -714,9 +771,8 @@ impl CanonicalDeserialize for RLNPartialWitnessInput {
         // Fields are deserialized unchecked; the trailing `check` below covers them.
         let identity_secret = SecretFr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let user_message_limit = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let path_elements = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let identity_path_index =
-            Vec::<u8>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let path_elements = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
+        let identity_path_index = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let value = Self {
             identity_secret,
             user_message_limit,
@@ -750,13 +806,12 @@ impl CanonicalDeserialize for RLNProofValuesMulti {
         validate: Validate,
     ) -> Result<Self, ArkSerializationError> {
         // Fields are deserialized unchecked; the trailing `check` below covers them.
-        let ys = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let ys = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let root = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let nullifiers = Vec::<Fr>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let nullifiers = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let x = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
         let external_nullifier = Fr::deserialize_with_mode(&mut reader, compress, Validate::No)?;
-        let selector_used =
-            Vec::<bool>::deserialize_with_mode(&mut reader, compress, Validate::No)?;
+        let selector_used = deserialize_vec_with_mode(&mut reader, compress, Validate::No)?;
         let value = Self {
             ys,
             root,
