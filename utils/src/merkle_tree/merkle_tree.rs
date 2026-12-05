@@ -124,6 +124,8 @@ pub trait ZerokitMerkleTree {
         leaf: <Self::Hasher as ZerokitHasher>::Scalar,
     ) -> Result<(), Self::Error>;
     fn delete(&mut self, index: usize) -> Result<(), Self::Error>;
+    /// Resets the tree to its default state in place, keeping its depth, config and metadata.
+    fn reset(&mut self) -> Result<(), Self::Error>;
     fn proof(&self, index: usize) -> Result<Self::Proof, Self::Error>;
     fn verify(
         &self,

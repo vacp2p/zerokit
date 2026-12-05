@@ -39,7 +39,7 @@ pub(crate) fn calc_witness<I: IntoIterator<Item = (String, Vec<FrOrSecret>)>>(
 
     let mut inputs_buffer = get_inputs_buffer(get_inputs_size(&graph.nodes));
 
-    populate_inputs(&inputs, &graph.input_mapping, &mut inputs_buffer)?;
+    let populated = populate_inputs(&inputs, &graph.input_mapping, &mut inputs_buffer);
 
     if let Some(v) = inputs.get_mut("identitySecret") {
         // DO NOT USE: unsafe { zeroize_flat_type(v) } only clears the Vec pointer, not the data - can cause memory leaks
@@ -49,14 +49,16 @@ pub(crate) fn calc_witness<I: IntoIterator<Item = (String, Vec<FrOrSecret>)>>(
         }
     }
 
-    let res = graph::evaluate(&graph.nodes, inputs_buffer.as_slice(), &graph.signals)
-        .map_err(WitnessCalcError::GraphEvaluation)?;
+    let res = populated.and_then(|_| {
+        graph::evaluate(&graph.nodes, inputs_buffer.as_slice(), &graph.signals)
+            .map_err(WitnessCalcError::GraphEvaluation)
+    });
 
     for val in inputs_buffer.iter_mut() {
         unsafe { zeroize_flat_type(val) };
     }
 
-    Ok(res)
+    res
 }
 
 pub(crate) fn calc_witness_partial<I: IntoIterator<Item = (String, Vec<Option<FrOrSecret>>)>>(
@@ -83,7 +85,7 @@ pub(crate) fn calc_witness_partial<I: IntoIterator<Item = (String, Vec<Option<Fr
 
     let mut inputs_buffer = get_inputs_buffer_partial(get_inputs_size(&graph.nodes));
 
-    populate_inputs_partial(&inputs, &graph.input_mapping, &mut inputs_buffer)?;
+    let populated = populate_inputs_partial(&inputs, &graph.input_mapping, &mut inputs_buffer);
 
     if let Some(v) = inputs.get_mut("identitySecret") {
         // DO NOT USE: unsafe { zeroize_flat_type(v) } only clears the Vec pointer, not the data - can cause memory leaks
@@ -93,17 +95,19 @@ pub(crate) fn calc_witness_partial<I: IntoIterator<Item = (String, Vec<Option<Fr
         }
     }
 
-    let res = graph::evaluate_partial(&graph.nodes, inputs_buffer.as_slice(), &graph.signals)
-        .map_err(WitnessCalcError::GraphEvaluation)?;
+    let res = populated.and_then(|_| {
+        graph::evaluate_partial(&graph.nodes, inputs_buffer.as_slice(), &graph.signals)
+            .map_err(WitnessCalcError::GraphEvaluation)
+    });
 
     for val in inputs_buffer.iter_mut() {
         unsafe { zeroize_flat_type(val) };
     }
 
-    Ok(res)
+    res
 }
 
-fn get_inputs_size(nodes: &[Node]) -> usize {
+pub(crate) fn get_inputs_size(nodes: &[Node]) -> usize {
     let mut start = false;
     let mut max_index = 0usize;
     for &node in nodes.iter() {

@@ -169,6 +169,66 @@ mod test {
     }
 
     #[test]
+    fn test_wrong_mode_fails_verification() {
+        let backend_single = make_backend(default_zkey_single(), default_graph_single());
+        let backend_multi = make_backend(default_zkey_multi(), default_graph_multi());
+        let witness = single_witness(
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
+            default_path(),
+            Fr::from(1u64),
+            Fr::from(42u64),
+            Fr::from(100u64),
+        );
+        let (proof, values) = backend_single.generate_proof(&witness).unwrap();
+        assert!(matches!(
+            backend_multi.verify(&proof, &values),
+            Err(VerifyProofError::PublicInputCountMismatch(15, 5))
+        ));
+    }
+
+    #[test]
+    fn test_out_of_range_limit_fails_proof_generation() {
+        // A `user_message_limit` above 2^16 is outside the circuit's 16-bit range check
+        let backend = make_backend(default_zkey_single(), default_graph_single());
+        let witness = RLNWitnessInput::new_single()
+            .identity_secret(
+                IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng())
+                    .identity_secret(),
+            )
+            .user_message_limit(Fr::from(100_000u64))
+            .merkle_proof(RLNMerkleProof::new(
+                default_path(),
+                vec![0u8; DEFAULT_TREE_DEPTH],
+            ))
+            .x(Fr::from(42u64))
+            .external_nullifier(Fr::from(100u64))
+            .message_id(Fr::from(3u64))
+            .build()
+            .unwrap();
+        assert!(matches!(
+            backend.generate_proof(&witness),
+            Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
+        ));
+        assert!(matches!(
+            backend.generate_partial_proof(&RLNPartialWitnessInput::from(&witness)),
+            Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
+        ));
+
+        // A graph loaded from bytes has no known range, so the proof is checked after proving
+        let graph = graph_from_raw(
+            include_bytes!("../resources/tree_depth_20/rln_single/graph.bin"),
+            Some(DEFAULT_TREE_DEPTH),
+            None,
+        )
+        .unwrap();
+        let backend = make_backend(default_zkey_single(), &Arc::new(graph));
+        assert!(matches!(
+            backend.generate_proof(&witness),
+            Err(GenerateProofError::GeneratedProofInvalid)
+        ));
+    }
+
+    #[test]
     fn test_rln_generate_and_verify_single() {
         let rln = make_rln(default_zkey_single(), default_graph_single());
         let witness = single_witness(

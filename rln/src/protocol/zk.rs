@@ -1,6 +1,9 @@
+use std::sync::atomic::Ordering;
+
 use ark_groth16::Groth16;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use ark_std::{rand::thread_rng, UniformRand};
+use zeroize::Zeroizing;
 use zerokit_utils::hasher::ZerokitHasher;
 
 use crate::{
@@ -87,6 +90,52 @@ pub trait RLNPartialZkProof: RLNZkProof {
     ) -> Result<(Self::Proof, Self::Values), Self::FinishProofError>;
 }
 
+impl<H> ArkGroth16Backend<H>
+where
+    H: ZerokitHasher<Scalar = Fr>,
+{
+    /// Checks that the zkey and the graph have the sizes of one circuit, and that the graph
+    /// computes the protocol hash of the backend. Skipped once a proof verified.
+    fn check_resources(
+        &self,
+        full_assignment: &[Fr],
+        public_inputs: &[Fr],
+    ) -> Result<(), GenerateProofError> {
+        if self.resources_verified.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        // The constant `1` is counted in both variable counts.
+        let matrices = &self.zkey.1;
+        let instance_end = matrices.num_instance_variables;
+        if instance_end != public_inputs.len() + 1
+            || full_assignment.len() != instance_end - 1 + matrices.num_witness_variables
+        {
+            return Err(GenerateProofError::ZkeyGraphMismatch);
+        }
+        if full_assignment[1..instance_end] != *public_inputs {
+            return Err(GenerateProofError::HasherGraphMismatch);
+        }
+        Ok(())
+    }
+
+    /// Checks that the generated proof verifies with the zkey. Skipped once a proof verified.
+    fn check_generated_proof(
+        &self,
+        proof: &Proof,
+        public_inputs: &[Fr],
+    ) -> Result<(), GenerateProofError> {
+        if self.resources_verified.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if Groth16::<_, CircomReduction>::verify_proof(&self.pvk, proof, public_inputs)? {
+            self.resources_verified.store(true, Ordering::Relaxed);
+            Ok(())
+        } else {
+            Err(GenerateProofError::GeneratedProofInvalid)
+        }
+    }
+}
+
 impl<H> RLNZkProof for ArkGroth16Backend<H>
 where
     H: ZerokitHasher<Scalar = Fr>,
@@ -104,8 +153,10 @@ where
     ) -> Result<(Self::Proof, Self::Values), Self::GenerateProofError> {
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
+        let public_inputs = values.public_inputs();
 
-        let full_assignment = witness.calc_witness(&self.graph)?;
+        let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
+        self.check_resources(&full_assignment, &public_inputs)?;
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);
@@ -119,6 +170,7 @@ where
             self.zkey.1.num_constraints,
             &full_assignment,
         )?;
+        self.check_generated_proof(&proof, &public_inputs)?;
 
         Ok((proof, values))
     }
@@ -128,24 +180,14 @@ where
         proof: &Self::Proof,
         values: &Self::Values,
     ) -> Result<bool, Self::VerifyProofError> {
-        let public_inputs: Vec<Fr> = match values {
-            RLNProofValues::Single(v) => {
-                vec![v.y, v.root, v.nullifier, v.x, v.external_nullifier]
-            }
-            RLNProofValues::Multi(v) => {
-                let mut inputs =
-                    Vec::with_capacity(v.ys.len() + v.nullifiers.len() + v.selector_used.len() + 3);
-                inputs.extend_from_slice(&v.ys);
-                inputs.push(v.root);
-                inputs.extend_from_slice(&v.nullifiers);
-                inputs.push(v.x);
-                inputs.push(v.external_nullifier);
-                for &used in &v.selector_used {
-                    inputs.push(Fr::from(used));
-                }
-                inputs
-            }
-        };
+        let public_inputs = values.public_inputs();
+        let expected_count = self.pvk.vk.gamma_abc_g1.len() - 1;
+        if public_inputs.len() != expected_count {
+            return Err(VerifyProofError::PublicInputCountMismatch(
+                expected_count,
+                public_inputs.len(),
+            ));
+        }
         let verified =
             Groth16::<_, CircomReduction>::verify_proof(&self.pvk, proof, &public_inputs)?;
 
@@ -186,8 +228,10 @@ where
     ) -> Result<(Self::Proof, Self::Values), Self::FinishProofError> {
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
+        let public_inputs = values.public_inputs();
 
-        let full_assignment = witness.calc_witness(&self.graph)?;
+        let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
+        self.check_resources(&full_assignment, &public_inputs)?;
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);
@@ -203,7 +247,60 @@ where
             self.zkey.1.num_constraints,
             &full_assignment,
         )?;
+        self.check_generated_proof(&full_proof, &public_inputs)?;
 
         Ok((full_proof, values))
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::{
+        circuit::{
+            default_graph_single, default_zkey_multi, default_zkey_single, DEFAULT_TREE_DEPTH,
+        },
+        hashers::PoseidonHash,
+        protocol::RLNMerkleProof,
+    };
+
+    #[test]
+    fn test_resources_verified_by_first_proof() {
+        let witness = RLNWitnessInput::new_single()
+            .identity_secret(SecretFr::rand(&mut thread_rng()))
+            .user_message_limit(Fr::from(10u64))
+            .merkle_proof(RLNMerkleProof::new(
+                vec![Fr::from(0u64); DEFAULT_TREE_DEPTH],
+                vec![0u8; DEFAULT_TREE_DEPTH],
+            ))
+            .x(Fr::from(42u64))
+            .external_nullifier(Fr::from(100u64))
+            .message_id(Fr::from(1u64))
+            .build()
+            .unwrap();
+
+        // Mismatched resources are never marked as verified
+        let backend = ArkGroth16Backend::<PoseidonHash>::new(
+            default_zkey_multi().clone(),
+            default_graph_single().clone(),
+        );
+        assert!(backend.generate_proof(&witness).is_err());
+        assert!(!backend.resources_verified.load(Ordering::Relaxed));
+
+        // Matching resources are marked by the first proof, for the clones too
+        let backend = ArkGroth16Backend::<PoseidonHash>::new(
+            default_zkey_single().clone(),
+            default_graph_single().clone(),
+        );
+        let backend_clone = backend.clone();
+        assert!(!backend.resources_verified.load(Ordering::Relaxed));
+        let (proof, values) = backend.generate_proof(&witness).unwrap();
+        assert!(backend.resources_verified.load(Ordering::Relaxed));
+        assert!(backend_clone.resources_verified.load(Ordering::Relaxed));
+
+        // Later proofs skip the checks and still verify
+        assert!(backend.verify(&proof, &values).unwrap());
+        let (proof, values) = backend_clone.generate_proof(&witness).unwrap();
+        assert!(backend_clone.verify(&proof, &values).unwrap());
     }
 }

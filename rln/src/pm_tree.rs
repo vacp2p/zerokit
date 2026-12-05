@@ -7,7 +7,7 @@ use bon::bon;
 use pmtree::{
     DBKey, Database, Hasher as PmTreeHasher, MerkleTree, PmtreeError, PmtreeResult, MAX_DEPTH,
 };
-use serde_json::Value;
+use serde::Deserialize;
 use sled::{Config, Db, Mode};
 use tempfile::Builder;
 use zerokit_utils::{
@@ -85,13 +85,13 @@ pub trait PmTreeBackendConfig: Clone + Default + FromStr {
 pub struct PmTree<D: Database, H: PmTreeHasher> {
     /// The underlying Merkle tree from the pmtree crate
     tree: MerkleTree<D, H>,
+    /// The backend config, kept to create the tree again on the same database in `reset`
+    config: D::Config,
     /// The indices of leaves which are set into zero upto `next_index`.
     /// Set to 0 if the leaf is empty and set to 1 in otherwise.
     ///
-    /// On reload, occupancy is rebuilt from stored values (sled keeps only values), so a leaf
-    /// explicitly written with `default_leaf` reads as empty after a close/reopen. Affects only the
-    /// raw `set`/`set_range`/`override_range`/`update_next` API; RLN leaves are rate commitments,
-    /// never default.
+    /// A leaf written with the default value counts as empty, so the cache matches the one rebuilt
+    /// from stored values on reload (sled keeps only values).
     cached_leaves_indices: Vec<u8>,
     /// Metadata that an application may use to store additional information
     metadata: Vec<u8>,
@@ -113,7 +113,6 @@ pub enum PmTreeError {
     Backend(#[from] PmtreeError),
 }
 
-const DEFAULT_TEMPORARY: bool = true;
 const DEFAULT_CACHE_CAPACITY: u64 = 1073741824; // 1 Gigabyte
 const DEFAULT_FLUSH_EVERY_MS: u64 = 500; // 500 Milliseconds
 const DEFAULT_MODE: PmTreeMode = PmTreeMode::HighThroughput;
@@ -131,12 +130,28 @@ pub struct PmTreeSledConfig {
     tree_depth: Option<usize>,
 }
 
+/// JSON representation of a [`PmTreeSledConfig`], with optional keys and unknown keys rejected.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PmTreeSledConfigJson {
+    path: Option<PathBuf>,
+    temporary: Option<bool>,
+    cache_capacity: Option<u64>,
+    flush_every_ms: Option<u64>,
+    mode: Option<PmTreeModeJson>,
+    use_compression: Option<bool>,
+    tree_depth: Option<usize>,
+}
+
+/// JSON representation of a [`PmTreeMode`].
+#[derive(Deserialize)]
+enum PmTreeModeJson {
+    HighThroughput,
+    LowSpace,
+}
+
 fn default_tmp_path() -> Result<PathBuf, std::io::Error> {
-    Ok(Builder::new()
-        .prefix("pmtree-")
-        .tempfile()?
-        .into_temp_path()
-        .to_path_buf())
+    Ok(Builder::new().prefix("pmtree-").tempdir()?.keep())
 }
 
 fn resolve_path(temporary: bool, path: Option<PathBuf>) -> Result<PathBuf, FromConfigError> {
@@ -151,17 +166,20 @@ fn resolve_path(temporary: bool, path: Option<PathBuf>) -> Result<PathBuf, FromC
 #[bon]
 impl PmTreeSledConfig {
     /// Starts building a [`PmTreeSledConfig`]; call `build` to construct it.
+    ///
+    /// When `temporary` is not set, it defaults to `true` without a `path` and to `false` with one.
     #[allow(clippy::new_ret_no_self)]
     #[builder(start_fn = new, finish_fn = build)]
     pub fn create(
         tree_depth: Option<usize>,
         #[builder(into)] path: Option<PathBuf>,
-        #[builder(default = DEFAULT_TEMPORARY)] temporary: bool,
+        temporary: Option<bool>,
         #[builder(default = DEFAULT_CACHE_CAPACITY)] cache_capacity: u64,
         #[builder(default = DEFAULT_FLUSH_EVERY_MS)] flush_every_ms: u64,
         #[builder(default = DEFAULT_MODE)] mode: PmTreeMode,
         #[builder(default = DEFAULT_USE_COMPRESSION)] use_compression: bool,
     ) -> Result<Self, FromConfigError> {
+        let temporary = temporary.unwrap_or(path.is_none());
         let path = resolve_path(temporary, path)?;
         Ok(Self {
             tree_depth,
@@ -191,36 +209,21 @@ impl FromStr for PmTreeSledConfig {
     type Err = FromConfigError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let config: Value = serde_json::from_str(s)?;
+        let config: PmTreeSledConfigJson = serde_json::from_str(s)?;
+        let mode = config.mode.map(|mode| match mode {
+            PmTreeModeJson::HighThroughput => PmTreeMode::HighThroughput,
+            PmTreeModeJson::LowSpace => PmTreeMode::LowSpace,
+        });
 
-        let path = config["path"].as_str().map(PathBuf::from);
-        let temporary = config["temporary"].as_bool().unwrap_or(DEFAULT_TEMPORARY);
-        let cache_capacity = config["cache_capacity"]
-            .as_u64()
-            .unwrap_or(DEFAULT_CACHE_CAPACITY);
-        let flush_every_ms = config["flush_every_ms"]
-            .as_u64()
-            .unwrap_or(DEFAULT_FLUSH_EVERY_MS);
-        let mode = match config["mode"].as_str() {
-            Some("LowSpace") => PmTreeMode::LowSpace,
-            _ => DEFAULT_MODE,
-        };
-        let use_compression = config["use_compression"]
-            .as_bool()
-            .unwrap_or(DEFAULT_USE_COMPRESSION);
-
-        let tree_depth = config["tree_depth"].as_u64().map(|depth| depth as usize);
-
-        let path = resolve_path(temporary, path)?;
-        Ok(Self {
-            path,
-            temporary,
-            cache_capacity,
-            flush_every_ms,
-            mode,
-            use_compression,
-            tree_depth,
-        })
+        PmTreeSledConfig::new()
+            .maybe_tree_depth(config.tree_depth)
+            .maybe_path(config.path)
+            .maybe_temporary(config.temporary)
+            .maybe_cache_capacity(config.cache_capacity)
+            .maybe_flush_every_ms(config.flush_every_ms)
+            .maybe_mode(mode)
+            .maybe_use_compression(config.use_compression)
+            .build()
     }
 }
 
@@ -280,9 +283,9 @@ where
             }
         }
         let tree = if config.is_fresh() {
-            MerkleTree::new(depth, config)?
+            MerkleTree::new(depth, config.clone())?
         } else {
-            let tree = MerkleTree::load(config)?;
+            let tree = MerkleTree::load(config.clone())?;
             if tree.depth() != depth {
                 return Err(ZerokitMerkleTreeError::DepthMismatch.into());
             }
@@ -307,6 +310,7 @@ where
 
         Ok(PmTree {
             tree,
+            config,
             cached_leaves_indices,
             metadata: Vec::new(),
         })
@@ -354,7 +358,7 @@ where
             return Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds.into());
         }
         self.tree.set(index, leaf)?;
-        self.cached_leaves_indices[index] = 1;
+        self.cached_leaves_indices[index] = u8::from(leaf != H::default_leaf());
         Ok(())
     }
 
@@ -372,8 +376,9 @@ where
             return Err(ZerokitMerkleTreeError::RangeTooLarge.into());
         }
         self.tree.set_range(start, &v)?;
-        for i in start..start + v.len() {
-            self.cached_leaves_indices[i] = 1
+        let default_leaf = H::default_leaf();
+        for (offset, leaf) in v.iter().enumerate() {
+            self.cached_leaves_indices[start + offset] = u8::from(*leaf != default_leaf);
         }
         Ok(())
     }
@@ -428,12 +433,12 @@ where
         }
         self.tree.batch_set(&pairs)?;
 
-        // Mirror the writes in the empty-leaves cache: deletes -> 0, writes -> 1.
+        // Mirror the writes in the empty-leaves cache: deletes -> 0, non-default writes -> 1.
         for &index in &deletes {
             self.cached_leaves_indices[index] = 0;
         }
-        for offset in 0..leaves.len() {
-            self.cached_leaves_indices[start + offset] = 1;
+        for (offset, leaf) in leaves.iter().enumerate() {
+            self.cached_leaves_indices[start + offset] = u8::from(*leaf != default_leaf);
         }
         Ok(())
     }
@@ -445,7 +450,7 @@ where
         }
         let index = self.tree.leaves_set();
         self.tree.update_next(leaf)?;
-        self.cached_leaves_indices[index] = 1;
+        self.cached_leaves_indices[index] = u8::from(leaf != H::default_leaf());
         Ok(())
     }
 
@@ -457,6 +462,34 @@ where
         }
         self.tree.delete(index)?;
         self.cached_leaves_indices[index] = 0;
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<(), Self::Error> {
+        // Set every non-empty leaf back to the default leaf in a single atomic batch
+        let default_leaf = H::default_leaf();
+        let pairs = self
+            .cached_leaves_indices
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &cached)| (cached == 1).then_some((index, default_leaf)))
+            .collect::<Vec<_>>();
+        self.tree.batch_set(&pairs)?;
+        self.cached_leaves_indices.fill(0);
+
+        // `pmtree` cannot rewind `next_index`, so the tree is created again on the same database,
+        // after a temporary tree replaces the old one to release its database handle
+        let depth = self.depth();
+        let metadata = self.metadata()?;
+        self.tree.close()?;
+        drop(std::mem::replace(
+            &mut self.tree,
+            MerkleTree::default(depth)?,
+        ));
+        self.tree = MerkleTree::new(depth, self.config.clone())?;
+        if !metadata.is_empty() {
+            self.set_metadata(&metadata)?;
+        }
         Ok(())
     }
 
