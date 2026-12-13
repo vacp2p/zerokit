@@ -120,7 +120,7 @@ pub(crate) fn get_inputs_size(nodes: &[Node]) -> usize {
             break;
         }
     }
-    max_index + 1
+    max_index.saturating_add(1)
 }
 
 fn populate_inputs(

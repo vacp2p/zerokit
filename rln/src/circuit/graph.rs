@@ -106,7 +106,7 @@ fn validate_graph(
     let input_count = get_inputs_size(nodes);
     for (position, node) in nodes.iter().enumerate() {
         let is_valid = match *node {
-            Node::Input(index) => index < input_count,
+            Node::Input(index) => index < input_count && index < nodes.len(), // bounds the buffer
             Node::Constant(_) | Node::MontConstant(_) => true,
             Node::UnoOp(_, a) => a < position,
             Node::Op(_, a, b) => a < position && b < position,
@@ -115,6 +115,10 @@ fn validate_graph(
         if !is_valid {
             return Err(GraphReadError::InvalidNode(position));
         }
+    }
+    if signals.is_empty() {
+        // the witness holds the constant `1` at least
+        return Err(GraphReadError::MissingSignal("witness".to_string()));
     }
     if let Some(&signal) = signals.iter().find(|&&signal| signal >= nodes.len()) {
         return Err(GraphReadError::InvalidSignal(signal));
@@ -211,7 +215,13 @@ pub fn default_graph_poseidon2_multi() -> &'static Arc<Graph> {
 
 #[cfg(test)]
 mod test {
-    use super::*;
+    use super::{
+        super::iden3calc::{
+            graph::{Operation, UnoOperation},
+            storage::serialize_witnesscalc_graph,
+        },
+        *,
+    };
 
     #[test]
     fn test_empty_graph() {
@@ -241,8 +251,6 @@ mod test {
 
     #[test]
     fn test_invalid_graph_rejected() {
-        use super::super::iden3calc::graph::{Operation, UnoOperation};
-
         let nodes = vec![
             Node::Input(0),
             Node::Input(1),
@@ -270,6 +278,19 @@ mod test {
         assert!(matches!(
             validate_graph(&invalid_nodes, &[2], &input_mapping),
             Err(GraphReadError::InvalidNode(3))
+        ));
+
+        // Input index at or past the node count fails
+        let mut invalid_nodes = nodes.clone();
+        invalid_nodes[1] = Node::Input(u32::MAX as usize);
+        assert!(matches!(
+            validate_graph(&invalid_nodes, &[2], &input_mapping),
+            Err(GraphReadError::InvalidNode(1))
+        ));
+        invalid_nodes[1] = Node::Input(usize::MAX);
+        assert!(matches!(
+            validate_graph(&invalid_nodes, &[2], &input_mapping),
+            Err(GraphReadError::InvalidNode(1))
         ));
 
         // Witness signal outside the nodes fails
@@ -306,5 +327,18 @@ mod test {
         let multi = graph_from_raw(GRAPH_BYTES_MULTI, None, None).unwrap();
         assert!(multi.input_mapping.contains_key("pathElements"));
         assert!(multi.input_mapping.contains_key("messageId"));
+    }
+
+    #[test]
+    fn test_graph_without_witness_signal_rejected() {
+        // The embedded graph written again with no witness signal: partial proving would panic
+        let (nodes, _, input_mapping) =
+            deserialize_witnesscalc_graph(std::io::Cursor::new(GRAPH_BYTES_SINGLE)).unwrap();
+        let mut graph_data = Vec::new();
+        serialize_witnesscalc_graph(&mut graph_data, &nodes, &[], &input_mapping).unwrap();
+        assert!(matches!(
+            graph_from_raw(&graph_data, None, None),
+            Err(GraphReadError::MissingSignal(_))
+        ));
     }
 }

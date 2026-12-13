@@ -1,6 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::{collections::HashMap, fmt::Debug, path::PathBuf, str::FromStr, thread, time::Duration};
+use std::{
+    collections::HashMap, fmt::Debug, path::PathBuf, str::FromStr, sync::Arc, thread,
+    time::Duration,
+};
 
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use bon::bon;
@@ -9,7 +12,7 @@ use pmtree::{
 };
 use serde::Deserialize;
 use sled::{Config, Db, Mode};
-use tempfile::Builder;
+use tempfile::{Builder, TempDir};
 use zerokit_utils::{
     hasher::ZerokitHasher,
     merkle_tree::{FromConfigError, ZerokitMerkleProof, ZerokitMerkleTree, ZerokitMerkleTreeError},
@@ -95,6 +98,26 @@ pub struct PmTree<D: Database, H: PmTreeHasher> {
     cached_leaves_indices: Vec<u8>,
     /// Metadata that an application may use to store additional information
     metadata: Vec<u8>,
+    /// Whether a failed `reset` left the tree without its database: writes are refused.
+    is_detached: bool,
+}
+
+impl<D, H> PmTree<D, H>
+where
+    D: Database,
+    H: PmTreeHasher,
+{
+    /// Fails while the tree has no database.
+    fn ensure_attached(&self) -> Result<(), PmTreeError> {
+        if self.is_detached {
+            return Err(PmtreeError::Database(
+                "The tree lost its database in a failed reset: reset it again or open it again"
+                    .to_string(),
+            )
+            .into());
+        }
+        Ok(())
+    }
 }
 
 /// A Merkle proof produced by [`PmTree`].
@@ -128,6 +151,8 @@ pub struct PmTreeSledConfig {
     mode: PmTreeMode,
     use_compression: bool,
     tree_depth: Option<usize>,
+    /// The guard of the default temporary directory, removed with its last holder.
+    temp_dir: Option<Arc<TempDir>>,
 }
 
 /// JSON representation of a [`PmTreeSledConfig`], with optional keys and unknown keys rejected.
@@ -150,16 +175,22 @@ enum PmTreeModeJson {
     LowSpace,
 }
 
-fn default_tmp_path() -> Result<PathBuf, std::io::Error> {
-    Ok(Builder::new().prefix("pmtree-").tempdir()?.keep())
+fn default_tmp_dir() -> Result<TempDir, std::io::Error> {
+    Builder::new().prefix("pmtree-").tempdir()
 }
 
-fn resolve_path(temporary: bool, path: Option<PathBuf>) -> Result<PathBuf, FromConfigError> {
+fn resolve_path(
+    temporary: bool,
+    path: Option<PathBuf>,
+) -> Result<(PathBuf, Option<Arc<TempDir>>), FromConfigError> {
     match (temporary, path) {
-        (true, None) => Ok(default_tmp_path()?),
+        (true, None) => {
+            let temp_dir = default_tmp_dir()?;
+            Ok((temp_dir.path().to_path_buf(), Some(Arc::new(temp_dir))))
+        }
         (false, None) => Err(FromConfigError::MissingPath),
         (true, Some(path)) if path.exists() => Err(FromConfigError::PathExists),
-        (_, Some(path)) => Ok(path),
+        (_, Some(path)) => Ok((path, None)),
     }
 }
 
@@ -180,7 +211,7 @@ impl PmTreeSledConfig {
         #[builder(default = DEFAULT_USE_COMPRESSION)] use_compression: bool,
     ) -> Result<Self, FromConfigError> {
         let temporary = temporary.unwrap_or(path.is_none());
-        let path = resolve_path(temporary, path)?;
+        let (path, temp_dir) = resolve_path(temporary, path)?;
         Ok(Self {
             tree_depth,
             path,
@@ -189,6 +220,7 @@ impl PmTreeSledConfig {
             flush_every_ms,
             mode,
             use_compression,
+            temp_dir,
         })
     }
 }
@@ -313,6 +345,7 @@ where
             config,
             cached_leaves_indices,
             metadata: Vec::new(),
+            is_detached: false,
         })
     }
 
@@ -354,6 +387,7 @@ where
 
     /// Sets a leaf at the specified tree index
     fn set(&mut self, index: usize, leaf: <H as ZerokitHasher>::Scalar) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         if index >= self.capacity() {
             return Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds.into());
         }
@@ -368,6 +402,7 @@ where
         start: usize,
         values: I,
     ) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         let v = values.into_iter().collect::<Vec<_>>();
         let end = start
             .checked_add(v.len())
@@ -416,6 +451,7 @@ where
         leaves: I,
         indices: J,
     ) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         let leaves = leaves.into_iter().collect::<Vec<_>>();
         let to_remove = indices.into_iter().collect::<Vec<_>>();
 
@@ -445,6 +481,7 @@ where
 
     /// Sets a leaf at the next available index
     fn update_next(&mut self, leaf: <H as ZerokitHasher>::Scalar) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         if self.leaves_set() >= self.capacity() {
             return Err(ZerokitMerkleTreeError::RangeTooLarge.into());
         }
@@ -457,6 +494,7 @@ where
     /// Deletes a leaf at a certain index by setting it to its default value (`next_index` is not
     /// updated)
     fn delete(&mut self, index: usize) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         if index >= self.leaves_set() {
             return Err(ZerokitMerkleTreeError::DeleteUnsetLeaf.into());
         }
@@ -466,28 +504,32 @@ where
     }
 
     fn reset(&mut self) -> Result<(), Self::Error> {
-        // Set every non-empty leaf back to the default leaf in a single atomic batch
-        let default_leaf = H::default_leaf();
-        let pairs = self
-            .cached_leaves_indices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &cached)| (cached == 1).then_some((index, default_leaf)))
-            .collect::<Vec<_>>();
-        self.tree.batch_set(&pairs)?;
-        self.cached_leaves_indices.fill(0);
+        if !self.is_detached {
+            // Set every non-empty leaf back to the default leaf in a single atomic batch
+            let default_leaf = H::default_leaf();
+            let pairs = self
+                .cached_leaves_indices
+                .iter()
+                .enumerate()
+                .filter_map(|(index, &cached)| (cached == 1).then_some((index, default_leaf)))
+                .collect::<Vec<_>>();
+            self.tree.batch_set(&pairs)?;
+            self.cached_leaves_indices.fill(0);
 
-        // `pmtree` cannot rewind `next_index`, so the tree is created again on the same database,
-        // after a temporary tree replaces the old one to release its database handle
-        let depth = self.depth();
-        let metadata = self.metadata()?;
-        self.tree.close()?;
-        drop(std::mem::replace(
-            &mut self.tree,
-            MerkleTree::default(depth)?,
-        ));
-        self.tree = MerkleTree::new(depth, self.config.clone())?;
-        if !metadata.is_empty() {
+            // `pmtree` cannot rewind `next_index`, so the tree is created again on the same
+            // database, after a temporary tree replaces the old one to release its handle
+            self.metadata = self.metadata()?;
+            self.tree.close()?;
+            let throwaway = MerkleTree::default(self.depth())?;
+            drop(std::mem::replace(&mut self.tree, throwaway));
+            self.is_detached = true;
+        }
+
+        // Detached until the database opens again; a later `reset` resumes here
+        self.tree = MerkleTree::new(self.depth(), self.config.clone())?;
+        self.is_detached = false;
+        if !self.metadata.is_empty() {
+            let metadata = self.metadata.clone();
             self.set_metadata(&metadata)?;
         }
         Ok(())
@@ -516,6 +558,7 @@ where
     }
 
     fn set_metadata(&mut self, metadata: &[u8]) -> Result<(), Self::Error> {
+        self.ensure_attached()?;
         self.tree.db.put(METADATA_KEY, metadata.to_vec())?;
         self.metadata = metadata.to_vec();
         Ok(())
@@ -570,10 +613,14 @@ where
 }
 
 /// A wrapper around sled::Db to implement the Database trait for pmtree.
-pub struct SledDB(Db);
+pub struct SledDB {
+    db: Db,
+    /// Dropped after `db`, so the files close before their directory is removed.
+    _temp_dir: Option<Arc<TempDir>>,
+}
 
 impl SledDB {
-    fn new_with_tries(config: Config, tries: u32) -> PmtreeResult<Self> {
+    fn open_with_tries(config: Config, tries: u32) -> PmtreeResult<Db> {
         // If we've tried more than 10 times, we give up and return an error.
         if tries >= 10 {
             return Err(PmtreeError::Database(format!(
@@ -581,12 +628,12 @@ impl SledDB {
             )));
         }
         match config.open() {
-            Ok(db) => Ok(SledDB(db)),
+            Ok(db) => Ok(db),
             Err(err) if err.to_string().contains("WouldBlock") => {
                 // try till the fd is freed
                 // sleep for 10^tries milliseconds, then recursively try again
                 thread::sleep(Duration::from_millis(10u64.pow(tries)));
-                Self::new_with_tries(config, tries + 1)
+                Self::open_with_tries(config, tries + 1)
             }
             Err(err) => {
                 // On any other error, we return immediately.
@@ -602,14 +649,17 @@ impl Database for SledDB {
     type Config = PmTreeSledConfig;
 
     fn new(config: Self::Config) -> PmtreeResult<Self> {
-        let db = Self::new_with_tries(Config::from(&config), 0)?;
-        Ok(db)
+        let db = Self::open_with_tries(Config::from(&config), 0)?;
+        Ok(SledDB {
+            db,
+            _temp_dir: config.temp_dir,
+        })
     }
 
     fn load(config: Self::Config) -> PmtreeResult<Self> {
         let sled_config = Config::from(&config);
         let path = sled_config.path.clone();
-        let SledDB(db) = Self::new_with_tries(sled_config, 0)?;
+        let db = Self::open_with_tries(sled_config, 0)?;
 
         if !db.was_recovered() {
             return Err(PmtreeError::Database(format!(
@@ -618,18 +668,21 @@ impl Database for SledDB {
             )));
         }
 
-        Ok(SledDB(db))
+        Ok(SledDB {
+            db,
+            _temp_dir: config.temp_dir,
+        })
     }
 
     fn close(&mut self) -> PmtreeResult<()> {
-        self.0
+        self.db
             .flush()
             .map_err(|err| PmtreeError::Database(format!("Cannot flush database: {err}")))?;
         Ok(())
     }
 
     fn get(&self, key: DBKey) -> PmtreeResult<Option<pmtree::Value>> {
-        match self.0.get(key) {
+        match self.db.get(key) {
             Ok(value) => Ok(value.map(|val| val.to_vec())),
             Err(err) => Err(PmtreeError::Database(format!(
                 "Cannot read from database: {err}"
@@ -638,7 +691,7 @@ impl Database for SledDB {
     }
 
     fn put(&mut self, key: DBKey, value: pmtree::Value) -> PmtreeResult<()> {
-        match self.0.insert(key, value) {
+        match self.db.insert(key, value) {
             Ok(_) => Ok(()),
             Err(err) => Err(PmtreeError::Database(format!(
                 "Cannot write to database: {err}"
@@ -653,7 +706,7 @@ impl Database for SledDB {
             batch.insert(&key, value);
         }
 
-        self.0
+        self.db
             .apply_batch(batch)
             .map_err(|err| PmtreeError::Database(format!("Cannot apply database batch: {err}")))?;
         Ok(())

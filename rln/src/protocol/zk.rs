@@ -124,7 +124,10 @@ where
         proof: &Proof,
         public_inputs: &[Fr],
     ) -> Result<(), GenerateProofError> {
-        if self.resources_verified.load(Ordering::Relaxed) {
+        // A graph without a limit range (loaded from bytes) is checked at every proof
+        if self.resources_verified.load(Ordering::Relaxed)
+            && self.graph.max_user_message_limit.is_some()
+        {
             return Ok(());
         }
         if Groth16::<_, CircomReduction>::verify_proof(&self.pvk, proof, public_inputs)? {
@@ -302,5 +305,52 @@ mod test {
         assert!(backend.verify(&proof, &values).unwrap());
         let (proof, values) = backend_clone.generate_proof(&witness).unwrap();
         assert!(backend_clone.verify(&proof, &values).unwrap());
+    }
+
+    #[test]
+    fn test_graph_without_limit_range_verifies_every_proof() {
+        let witness_of = |user_message_limit: u64, message_id: u64| {
+            RLNWitnessInput::new_single()
+                .identity_secret(SecretFr::rand(&mut thread_rng()))
+                .user_message_limit(Fr::from(user_message_limit))
+                .merkle_proof(RLNMerkleProof::new(
+                    vec![Fr::from(0u64); DEFAULT_TREE_DEPTH],
+                    vec![0u8; DEFAULT_TREE_DEPTH],
+                ))
+                .x(Fr::from(42u64))
+                .external_nullifier(Fr::from(100u64))
+                .message_id(Fr::from(message_id))
+                .build()
+                .unwrap()
+        };
+        let witness = witness_of(10, 1);
+        // A limit above the range of the circuit, which a low message id cannot prove
+        let out_of_range_witness = witness_of(100_000, 3);
+
+        // The embedded graph states its limit range: the witness fails before proving
+        let backend = ArkGroth16Backend::<PoseidonHash>::new(
+            default_zkey_single().clone(),
+            default_graph_single().clone(),
+        );
+        assert!(matches!(
+            backend.generate_proof(&out_of_range_witness),
+            Err(GenerateProofError::UserMessageLimitTooLarge(..))
+        ));
+
+        // A graph loaded from bytes states none: the witness fails after a verified proof too
+        let mut graph_from_bytes = (**default_graph_single()).clone();
+        graph_from_bytes.max_user_message_limit = None;
+        let backend =
+            ArkGroth16Backend::<PoseidonHash>::new(default_zkey_single().clone(), graph_from_bytes);
+        let backend_clone = backend.clone();
+        let (proof, values) = backend.generate_proof(&witness).unwrap();
+        assert!(backend.verify(&proof, &values).unwrap());
+        assert!(backend.resources_verified.load(Ordering::Relaxed));
+        for backend in [&backend, &backend_clone] {
+            assert!(matches!(
+                backend.generate_proof(&out_of_range_witness),
+                Err(GenerateProofError::GeneratedProofInvalid)
+            ));
+        }
     }
 }

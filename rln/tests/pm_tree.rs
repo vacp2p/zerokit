@@ -2,7 +2,15 @@
 
 #[cfg(test)]
 mod test {
-    use std::{collections::HashMap, path::PathBuf, str::FromStr};
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        str::FromStr,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Mutex,
+        },
+    };
 
     use ark_ff::AdditiveGroup;
     use pmtree::{DBKey, Database, PmtreeError, PmtreeResult};
@@ -159,7 +167,8 @@ mod test {
     fn test_pmtree_config_path_is_persistent() {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join("test.db");
-        let json = format!(r#"{{"path": "{}"}}"#, db_path.display());
+        // Encoded as JSON, so the separators of a Windows path are escaped
+        let json = serde_json::json!({ "path": db_path }).to_string();
 
         for config in [
             json.parse::<PmTreeSledConfig>().unwrap(),
@@ -814,6 +823,191 @@ mod test {
         let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
         assert_eq!(tree.leaves_set(), 2);
         assert_eq!(tree.root(), new_root);
+    }
+
+    #[test]
+    fn test_pmtree_init_tree_with_too_many_leaves() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = persistent_config(temp_dir.path().join("test.db"));
+
+        let root = {
+            let tree =
+                PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+            let mut rln = RLNBuilder::stateful().tree(tree).build();
+            rln.set_leaves_from(0, (1..6u8).map(Fr::from).collect())
+                .unwrap();
+            let root = rln.get_root();
+
+            // More leaves than the tree holds fail before the reset: the tree is as it was
+            let too_many_leaves = vec![Fr::from(1u8); (1 << TEST_DEPTH) + 1];
+            assert!(matches!(
+                rln.init_tree_with_leaves(too_many_leaves),
+                Err(PmTreeError::MerkleTree(
+                    ZerokitMerkleTreeError::RangeTooLarge
+                ))
+            ));
+            assert_eq!(rln.leaves_set(), 5);
+            assert_eq!(rln.get_root(), root);
+            rln.close().unwrap();
+            root
+        };
+
+        let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+        assert_eq!(tree.leaves_set(), 5);
+        assert_eq!(tree.root(), root);
+    }
+
+    // A backend over one store that outlives its handles, whose opening can be made to fail.
+    static SHARED_STORE: Mutex<Option<HashMap<DBKey, pmtree::Value>>> = Mutex::new(None);
+    static IS_SHARED_STORE_LOCKED: AtomicBool = AtomicBool::new(false);
+
+    // The default config opens a store of its own, as the throwaway tree of a reset does.
+    #[derive(Clone, Default)]
+    struct SharedConfig {
+        is_shared: bool,
+    }
+    impl FromStr for SharedConfig {
+        type Err = std::convert::Infallible;
+        fn from_str(_: &str) -> Result<Self, Self::Err> {
+            Ok(Self::default())
+        }
+    }
+    impl PmTreeBackendConfig for SharedConfig {
+        fn tree_depth(&self) -> Option<usize> {
+            None
+        }
+
+        fn is_fresh(&self) -> bool {
+            !self.is_shared || SHARED_STORE.lock().unwrap().is_none()
+        }
+    }
+
+    struct SharedDB {
+        is_shared: bool,
+        own_store: HashMap<DBKey, pmtree::Value>,
+    }
+    impl SharedDB {
+        fn with_store<T>(
+            &mut self,
+            apply: impl FnOnce(&mut HashMap<DBKey, pmtree::Value>) -> T,
+        ) -> T {
+            if self.is_shared {
+                apply(
+                    SHARED_STORE
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(HashMap::new),
+                )
+            } else {
+                apply(&mut self.own_store)
+            }
+        }
+    }
+    impl Database for SharedDB {
+        type Config = SharedConfig;
+        fn new(config: Self::Config) -> PmtreeResult<Self> {
+            if config.is_shared && IS_SHARED_STORE_LOCKED.load(Ordering::SeqCst) {
+                return Err(PmtreeError::Database("The store is locked".into()));
+            }
+            let mut db = Self {
+                is_shared: config.is_shared,
+                own_store: HashMap::new(),
+            };
+            db.with_store(|_| ());
+            Ok(db)
+        }
+        fn load(config: Self::Config) -> PmtreeResult<Self> {
+            Self::new(config)
+        }
+        fn get(&self, key: DBKey) -> PmtreeResult<Option<pmtree::Value>> {
+            if self.is_shared {
+                let store = SHARED_STORE.lock().unwrap();
+                Ok(store.as_ref().and_then(|store| store.get(&key).cloned()))
+            } else {
+                Ok(self.own_store.get(&key).cloned())
+            }
+        }
+        fn put(&mut self, key: DBKey, value: pmtree::Value) -> PmtreeResult<()> {
+            self.with_store(|store| store.insert(key, value));
+            Ok(())
+        }
+        fn put_batch(&mut self, subtree: HashMap<DBKey, pmtree::Value>) -> PmtreeResult<()> {
+            self.with_store(|store| store.extend(subtree));
+            Ok(())
+        }
+        fn close(&mut self) -> PmtreeResult<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_pmtree_failed_reset_refuses_writes() {
+        let config = SharedConfig { is_shared: true };
+        let mut tree = PmTree::<SharedDB, PoseidonHash>::new(2, Fr::ZERO, config.clone()).unwrap();
+        tree.set(0, Fr::from(1)).unwrap();
+        tree.set_metadata(b"metadata").unwrap();
+
+        // The reset releases the database and cannot open it again
+        IS_SHARED_STORE_LOCKED.store(true, Ordering::SeqCst);
+        assert!(matches!(tree.reset(), Err(PmTreeError::Backend(_))));
+
+        // The tree has no database now: every write fails instead of being lost
+        assert!(matches!(
+            tree.set(1, Fr::from(9)),
+            Err(PmTreeError::Backend(_))
+        ));
+        assert!(tree.set_range(1, [Fr::from(9)].into_iter()).is_err());
+        assert!(tree
+            .override_range(1, [Fr::from(9)].into_iter(), [0].into_iter())
+            .is_err());
+        assert!(tree.update_next(Fr::from(9)).is_err());
+        assert!(tree.delete(0).is_err());
+        assert!(tree.set_metadata(b"other").is_err());
+        assert!(tree.reset().is_err());
+        assert_eq!(tree.leaves_set(), 0);
+
+        // Once the database opens, a reset called again finishes and writes reach it
+        IS_SHARED_STORE_LOCKED.store(false, Ordering::SeqCst);
+        tree.reset().unwrap();
+        assert_eq!(tree.leaves_set(), 0);
+        tree.set(1, Fr::from(9)).unwrap();
+        drop(tree);
+
+        let tree = PmTree::<SharedDB, PoseidonHash>::new(2, Fr::ZERO, config).unwrap();
+        assert_eq!(tree.leaves_set(), 2);
+        assert_eq!(tree.get(0).unwrap(), Fr::ZERO);
+        assert_eq!(tree.get(1).unwrap(), Fr::from(9));
+        assert_eq!(tree.metadata().unwrap(), b"metadata");
+    }
+
+    #[test]
+    fn test_pmtree_default_config_removes_its_directory() {
+        // The directory of a temporary database, read from the `Debug` form of its config
+        fn path_of(config: &PmTreeSledConfig) -> PathBuf {
+            let text = format!("{config:?}");
+            let start = text.find("path: \"").unwrap() + "path: \"".len();
+            let len = text[start..].find('"').unwrap();
+            PathBuf::from(text[start..start + len].replace("\\\\", "\\"))
+        }
+
+        // Never opened: the directory goes with the config and its clones
+        let config = PmTreeSledConfig::default();
+        let config_clone = config.clone();
+        let path = path_of(&config);
+        assert!(path.is_dir());
+        drop(config);
+        assert!(path.is_dir());
+        drop(config_clone);
+        assert!(!path.exists());
+
+        // Opened: the directory stays while the tree lives, and goes with it
+        let config = PmTreeSledConfig::default();
+        let path = path_of(&config);
+        let mut tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+        tree.set(0, Fr::from(1)).unwrap();
+        assert!(path.is_dir());
+        drop(tree);
+        assert!(!path.exists());
     }
 
     #[test]

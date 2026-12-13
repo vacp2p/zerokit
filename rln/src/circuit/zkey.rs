@@ -152,14 +152,21 @@ fn validate_zkey(
     matrices: &ConstraintMatrices<Fr>,
 ) -> Result<(), ZKeyReadError> {
     // The constant `1` is counted in both variable counts.
-    let variable_count = (matrices.num_instance_variables + matrices.num_witness_variables)
-        .checked_sub(1)
+    let variable_count = matrices
+        .num_instance_variables
+        .checked_add(matrices.num_witness_variables)
+        .and_then(|count| count.checked_sub(1))
         .ok_or(ZKeyReadError::InvalidStructure)?;
-    let is_valid = proving_key.vk.gamma_abc_g1.len() == matrices.num_instance_variables
+    let is_valid = matrices.num_instance_variables >= 1
+        && proving_key.vk.gamma_abc_g1.len() == matrices.num_instance_variables
         && proving_key.a_query.len() == variable_count
         && proving_key.b_g1_query.len() == variable_count
         && proving_key.b_g2_query.len() == variable_count
-        && proving_key.l_query.len() + matrices.num_instance_variables == variable_count
+        && proving_key
+            .l_query
+            .len()
+            .checked_add(matrices.num_instance_variables)
+            == Some(variable_count)
         && matrices.a.len() == matrices.num_constraints
         && matrices.b.len() == matrices.num_constraints
         && [&matrices.a, &matrices.b, &matrices.c]
@@ -221,6 +228,30 @@ mod test {
         invalid_proving_key.a_query.clear();
         assert!(matches!(
             validate_zkey(&invalid_proving_key, &matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
+
+        // Variable counts whose sum overflows fail
+        let mut invalid_matrices = matrices.clone();
+        invalid_matrices.num_instance_variables = usize::MAX;
+        assert!(matches!(
+            validate_zkey(&proving_key, &invalid_matrices),
+            Err(ZKeyReadError::InvalidStructure)
+        ));
+
+        // No instance variable fails
+        let mut invalid_proving_key = proving_key.clone();
+        let mut invalid_matrices = matrices.clone();
+        let instance_count = matrices.num_instance_variables;
+        invalid_matrices.num_instance_variables = 0;
+        invalid_matrices.num_witness_variables += instance_count;
+        invalid_proving_key.vk.gamma_abc_g1.clear();
+        let point = invalid_proving_key.l_query[0];
+        invalid_proving_key
+            .l_query
+            .extend(vec![point; instance_count]);
+        assert!(matches!(
+            validate_zkey(&invalid_proving_key, &invalid_matrices),
             Err(ZKeyReadError::InvalidStructure)
         ));
     }
