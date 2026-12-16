@@ -95,7 +95,7 @@ where
         default_leaf: H::Scalar,
         _config: Self::Config,
     ) -> Result<Self, Self::Error> {
-        if depth >= usize::BITS as usize {
+        if depth > Self::MAX_DEPTH {
             return Err(ZerokitMerkleTreeError::DepthTooLarge);
         }
 

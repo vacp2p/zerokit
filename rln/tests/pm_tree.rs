@@ -541,8 +541,11 @@ mod test {
         let proof = tree.proof(3).unwrap();
         assert_eq!(proof.leaf_index(), 3);
         assert!(tree.verify(&leaf, &proof).unwrap());
+        // A wrong leaf is `Ok(false)`, as on the in-memory trees; a wrong proof depth is an error
+        assert!(!tree.verify(&Fr::from(43), &proof).unwrap());
+        let shallow_tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH - 1).unwrap();
         assert!(matches!(
-            tree.verify(&Fr::from(43), &proof),
+            shallow_tree.verify(&leaf, &proof),
             Err(PmTreeError::MerkleTree(
                 ZerokitMerkleTreeError::InvalidMerkleProof
             ))
@@ -761,12 +764,44 @@ mod test {
             assert_eq!(tree.depth(), 0);
             assert_eq!(tree.capacity(), 1);
         }
-        // Depth 32
-        let result = PmTree::<SledDB, PoseidonHash>::default(32);
-        if let Ok(tree) = result {
-            assert_eq!(tree.depth(), 32);
-            assert_eq!(tree.capacity(), 1usize << 32);
-        }
+        // Depth 32 is one past the largest depth
+        assert!(matches!(
+            PmTree::<SledDB, PoseidonHash>::default(32),
+            Err(PmTreeError::MerkleTree(
+                ZerokitMerkleTreeError::DepthTooLarge
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_pmtree_unsupported_default_leaf() {
+        // PmTree only supports the default leaf of its hash: another one is an error, not ignored
+        assert!(matches!(
+            PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::from(1), temp_config()),
+            Err(PmTreeError::UnsupportedDefaultLeaf)
+        ));
+    }
+
+    #[test]
+    fn test_pmtree_reopen_with_another_hash_fails() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = persistent_config(temp_dir.path().join("test.db"));
+
+        let mut tree =
+            PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+        tree.set(0, Fr::from(1)).unwrap();
+        tree.close().unwrap();
+        drop(tree);
+
+        // A tree stored with Poseidon does not open as a Poseidon2 tree
+        assert!(matches!(
+            PmTree::<SledDB, Poseidon2Hash>::new(TEST_DEPTH, Fr::ZERO, config.clone()),
+            Err(PmTreeError::HashMismatch)
+        ));
+
+        // It still opens with its own hash
+        let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
+        assert_eq!(tree.leaves_set(), 1);
     }
 
     #[test]
@@ -838,7 +873,7 @@ mod test {
                 .unwrap();
             let root = rln.get_root();
 
-            // More leaves than the tree holds fail before the reset: the tree is as it was
+            // Too many leaves fail before the reset, so the tree is unchanged
             let too_many_leaves = vec![Fr::from(1u8); (1 << TEST_DEPTH) + 1];
             assert!(matches!(
                 rln.init_tree_with_leaves(too_many_leaves),
@@ -857,11 +892,11 @@ mod test {
         assert_eq!(tree.root(), root);
     }
 
-    // A backend over one store that outlives its handles, whose opening can be made to fail.
+    // Mock backend: one store that outlives its handles, whose opening can be made to fail
     static SHARED_STORE: Mutex<Option<HashMap<DBKey, pmtree::Value>>> = Mutex::new(None);
     static IS_SHARED_STORE_LOCKED: AtomicBool = AtomicBool::new(false);
 
-    // The default config opens a store of its own, as the throwaway tree of a reset does.
+    // The default config opens its own store, like the throwaway tree of a reset
     #[derive(Clone, Default)]
     struct SharedConfig {
         is_shared: bool,
@@ -947,11 +982,11 @@ mod test {
         tree.set(0, Fr::from(1)).unwrap();
         tree.set_metadata(b"metadata").unwrap();
 
-        // The reset releases the database and cannot open it again
+        // The reset releases the database, then fails to open it again
         IS_SHARED_STORE_LOCKED.store(true, Ordering::SeqCst);
         assert!(matches!(tree.reset(), Err(PmTreeError::Backend(_))));
 
-        // The tree has no database now: every write fails instead of being lost
+        // The tree has no database now: every write returns an error instead of being lost
         assert!(matches!(
             tree.set(1, Fr::from(9)),
             Err(PmTreeError::Backend(_))
@@ -966,7 +1001,7 @@ mod test {
         assert!(tree.reset().is_err());
         assert_eq!(tree.leaves_set(), 0);
 
-        // Once the database opens, a reset called again finishes and writes reach it
+        // Once the database opens again, another reset completes and writes reach the database
         IS_SHARED_STORE_LOCKED.store(false, Ordering::SeqCst);
         tree.reset().unwrap();
         assert_eq!(tree.leaves_set(), 0);
@@ -990,7 +1025,7 @@ mod test {
             PathBuf::from(text[start..start + len].replace("\\\\", "\\"))
         }
 
-        // Never opened: the directory goes with the config and its clones
+        // Never opened: the directory is removed once the config and its clones are dropped
         let config = PmTreeSledConfig::default();
         let config_clone = config.clone();
         let path = path_of(&config);
@@ -1000,7 +1035,7 @@ mod test {
         drop(config_clone);
         assert!(!path.exists());
 
-        // Opened: the directory stays while the tree lives, and goes with it
+        // Opened: the directory stays while the tree lives and is removed with it
         let config = PmTreeSledConfig::default();
         let path = path_of(&config);
         let mut tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();

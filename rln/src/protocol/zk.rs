@@ -216,6 +216,14 @@ where
         let mut partial_assignment = witness.calc_witness_partial(&self.graph)?;
         partial_assignment.drain(..1);
 
+        // A graph of another circuit gives a witness of another length than the zkey expects
+        let proving_key = &self.zkey.0;
+        if partial_assignment.len() + 1
+            != proving_key.vk.gamma_abc_g1.len() + proving_key.l_query.len()
+        {
+            return Err(GenerateProofError::ZkeyGraphMismatch);
+        }
+
         let partial_proof = Groth16Partial::<_, CircomReduction>::prove_partial(
             &self.zkey.0,
             &PartialAssignment::new(partial_assignment),
@@ -324,10 +332,10 @@ mod test {
                 .unwrap()
         };
         let witness = witness_of(10, 1);
-        // A limit above the range of the circuit, which a low message id cannot prove
+        // A limit above the circuit's range: its proof never verifies, even with a low message id
         let out_of_range_witness = witness_of(100_000, 3);
 
-        // The embedded graph states its limit range: the witness fails before proving
+        // The embedded graph knows its limit range: the witness is rejected before proving
         let backend = ArkGroth16Backend::<PoseidonHash>::new(
             default_zkey_single().clone(),
             default_graph_single().clone(),
@@ -337,7 +345,7 @@ mod test {
             Err(GenerateProofError::UserMessageLimitTooLarge(..))
         ));
 
-        // A graph loaded from bytes states none: the witness fails after a verified proof too
+        // A graph from bytes has no limit range: self-verify rejects it, even after a valid proof
         let mut graph_from_bytes = (**default_graph_single()).clone();
         graph_from_bytes.max_user_message_limit = None;
         let backend =

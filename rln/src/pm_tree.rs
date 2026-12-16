@@ -98,7 +98,7 @@ pub struct PmTree<D: Database, H: PmTreeHasher> {
     cached_leaves_indices: Vec<u8>,
     /// Metadata that an application may use to store additional information
     metadata: Vec<u8>,
-    /// Whether a failed `reset` left the tree without its database: writes are refused.
+    /// Set when a failed `reset` left the tree without its database; writes then fail.
     is_detached: bool,
 }
 
@@ -107,7 +107,7 @@ where
     D: Database,
     H: PmTreeHasher,
 {
-    /// Fails while the tree has no database.
+    /// Returns an error while the tree is detached from its database.
     fn ensure_attached(&self) -> Result<(), PmTreeError> {
         if self.is_detached {
             return Err(PmtreeError::Database(
@@ -134,6 +134,12 @@ pub enum PmTreeError {
     /// A genuine backend fault from the underlying database or hasher.
     #[error(transparent)]
     Backend(#[from] PmtreeError),
+    /// The default leaf given to `new` is not the default leaf of the tree's hash.
+    #[error("PmTree supports the default leaf of its hash only")]
+    UnsupportedDefaultLeaf,
+    /// The stored tree was built with another hash.
+    #[error("Stored tree was not built with this hash")]
+    HashMismatch,
 }
 
 const DEFAULT_CACHE_CAPACITY: u64 = 1073741824; // 1 Gigabyte
@@ -151,7 +157,7 @@ pub struct PmTreeSledConfig {
     mode: PmTreeMode,
     use_compression: bool,
     tree_depth: Option<usize>,
-    /// The guard of the default temporary directory, removed with its last holder.
+    /// Keeps the default temporary directory alive: it is removed when the last clone drops.
     temp_dir: Option<Arc<TempDir>>,
 }
 
@@ -295,6 +301,8 @@ where
     type Config = D::Config;
     type Error = PmTreeError;
 
+    const MAX_DEPTH: usize = MAX_DEPTH;
+
     fn default(depth: usize) -> Result<Self, Self::Error> {
         let default_config = Self::Config::default();
         Self::new(depth, Self::Hasher::default_leaf(), default_config)
@@ -303,11 +311,15 @@ where
     /// Creates a new tree, loading the existing one when the config is not fresh.
     fn new(
         depth: usize,
-        _default_leaf: <H as ZerokitHasher>::Scalar,
+        default_leaf: <H as ZerokitHasher>::Scalar,
         config: Self::Config,
     ) -> Result<Self, Self::Error> {
-        if depth >= usize::BITS as usize || depth > MAX_DEPTH {
+        if depth > Self::MAX_DEPTH {
             return Err(ZerokitMerkleTreeError::DepthTooLarge.into());
+        }
+        // `pmtree` always uses the default leaf of its hash, so another one cannot be applied
+        if default_leaf != Self::Hasher::default_leaf() {
+            return Err(PmTreeError::UnsupportedDefaultLeaf);
         }
         if let Some(config_depth) = config.tree_depth() {
             if config_depth != depth {
@@ -338,6 +350,10 @@ where
             if tree.get(index)? != default_leaf {
                 *cached = 1;
             }
+        }
+        // Built with another hash, the stored leaf 0 does not verify against the stored root
+        if tree.leaves_set() > 0 && !tree.verify(&tree.get(0)?, &tree.proof(0)?) {
+            return Err(PmTreeError::HashMismatch);
         }
 
         Ok(PmTree {
@@ -505,6 +521,9 @@ where
 
     fn reset(&mut self) -> Result<(), Self::Error> {
         if !self.is_detached {
+            // Created first: a failure here leaves the tree untouched
+            let throwaway = MerkleTree::default(self.depth())?;
+
             // Set every non-empty leaf back to the default leaf in a single atomic batch
             let default_leaf = H::default_leaf();
             let pairs = self
@@ -517,15 +536,14 @@ where
             self.cached_leaves_indices.fill(0);
 
             // `pmtree` cannot rewind `next_index`, so the tree is created again on the same
-            // database, after a temporary tree replaces the old one to release its handle
+            // database. The throwaway tree takes its place first, to release the database handle
             self.metadata = self.metadata()?;
             self.tree.close()?;
-            let throwaway = MerkleTree::default(self.depth())?;
             drop(std::mem::replace(&mut self.tree, throwaway));
             self.is_detached = true;
         }
 
-        // Detached until the database opens again; a later `reset` resumes here
+        // Reopens the database; on failure the tree stays detached and a later `reset` retries here
         self.tree = MerkleTree::new(self.depth(), self.config.clone())?;
         self.is_detached = false;
         if !self.metadata.is_empty() {
@@ -550,11 +568,10 @@ where
         leaf: &<H as ZerokitHasher>::Scalar,
         merkle_proof: &Self::Proof,
     ) -> Result<bool, Self::Error> {
-        if self.tree.verify(leaf, &merkle_proof.proof) {
-            Ok(true)
-        } else {
-            Err(ZerokitMerkleTreeError::InvalidMerkleProof.into())
+        if merkle_proof.length() != self.depth() {
+            return Err(ZerokitMerkleTreeError::InvalidMerkleProof.into());
         }
+        Ok(self.tree.verify(leaf, &merkle_proof.proof))
     }
 
     fn set_metadata(&mut self, metadata: &[u8]) -> Result<(), Self::Error> {
@@ -615,14 +632,14 @@ where
 /// A wrapper around sled::Db to implement the Database trait for pmtree.
 pub struct SledDB {
     db: Db,
-    /// Dropped after `db`, so the files close before their directory is removed.
+    /// Declared after `db` so it drops last: the files close before the directory is removed.
     _temp_dir: Option<Arc<TempDir>>,
 }
 
 impl SledDB {
     fn open_with_tries(config: Config, tries: u32) -> PmtreeResult<Db> {
-        // If we've tried more than 10 times, we give up and return an error.
-        if tries >= 10 {
+        // Gives up after 5 tries: the waits (1 ms, 10 ms, ... 10 s) add up to about 11 seconds
+        if tries >= 5 {
             return Err(PmtreeError::Database(format!(
                 "Cannot create database: exceeded maximum retry attempts. {config:#?}"
             )));

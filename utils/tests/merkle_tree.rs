@@ -161,21 +161,28 @@ mod test {
 
     #[test]
     fn test_full_merkle_tree_new_depth_shift_overflow() {
-        let depth = usize::BITS as usize;
-        let result =
-            FullMerkleTree::<Keccak256>::new(depth, TestFr([0; 32]), FullMerkleConfig::default());
-        assert!(result.is_err());
+        // One past the largest depth, and the first depth whose capacity overflows
+        for depth in [32, usize::BITS as usize] {
+            let result = FullMerkleTree::<Keccak256>::new(
+                depth,
+                TestFr([0; 32]),
+                FullMerkleConfig::default(),
+            );
+            assert!(matches!(result, Err(ZerokitMerkleTreeError::DepthTooLarge)));
+        }
     }
 
     #[test]
     fn test_optimal_merkle_tree_new_depth_shift_overflow() {
-        let depth = usize::BITS as usize;
-        let result = OptimalMerkleTree::<Keccak256>::new(
-            depth,
-            TestFr([0; 32]),
-            OptimalMerkleConfig::default(),
-        );
-        assert!(result.is_err());
+        // One past the largest depth, and the first depth whose capacity overflows
+        for depth in [32, usize::BITS as usize] {
+            let result = OptimalMerkleTree::<Keccak256>::new(
+                depth,
+                TestFr([0; 32]),
+                OptimalMerkleConfig::default(),
+            );
+            assert!(matches!(result, Err(ZerokitMerkleTreeError::DepthTooLarge)));
+        }
     }
 
     #[test]

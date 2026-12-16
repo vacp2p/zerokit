@@ -151,7 +151,7 @@ fn msm<G: CurveGroup>(points: &[G::Affine], scalars: &[G::ScalarField]) -> G {
     if points.is_empty() {
         return G::zero();
     }
-    // wipe the witness copies
+    // Wiped on drop: a copy of the witness scalars
     let scalars_bigint =
         Zeroizing::new(scalars.iter().map(|s| s.into_bigint()).collect::<Vec<_>>());
     G::msm_bigint(points, &scalars_bigint)
@@ -180,7 +180,7 @@ fn create_partial_proof_from_assignment<E: Pairing>(
 
     let known_len = mask.iter().filter(|&&known| known).count();
     let mut a1_points = Vec::with_capacity(known_len);
-    // these are the public input + known witnesses; wipe the copies
+    // these are the public input + known witnesses, wiped on drop
     let mut scalars = Zeroizing::new(Vec::with_capacity(known_len));
     let mut b1_points = Vec::with_capacity(known_len);
     let mut b2_points = Vec::with_capacity(known_len);
@@ -196,7 +196,7 @@ fn create_partial_proof_from_assignment<E: Pairing>(
     }
 
     let mut l_points = Vec::with_capacity(known_len);
-    // these are the public inputs and known witnesses; wipe the copies
+    // these are the public inputs and known witnesses, wiped on drop
     let mut l_scalars = Zeroizing::new(Vec::with_capacity(known_len));
     let aux_start = num_inputs - 1; // skip the public input and "1"
     for (i, val) in partial_assignment.values.iter().enumerate().skip(aux_start) {
@@ -256,7 +256,7 @@ fn finish_partial_proof_with_assignment<E: Pairing>(
 
     let unknown_len = partial.mask.iter().filter(|&&known| !known).count();
     let mut a1_points = Vec::with_capacity(unknown_len);
-    // these are the remaining witnesses; wipe the copies
+    // these are the remaining witnesses, wiped on drop
     let mut scalars = Zeroizing::new(Vec::with_capacity(unknown_len));
     let mut b1_points = Vec::with_capacity(unknown_len);
     let mut b2_points = Vec::with_capacity(unknown_len);
@@ -308,8 +308,7 @@ fn finish_partial_proof_with_assignment<E: Pairing>(
     g2_b += &s_g2;
     // l_acc = partial_pi_c + remaining L MSM
     let l_acc = partial.partial_pi_c + l_msm_rem;
-    // h_acc = MSM of quotient polynomial coefficients with h_query
-    // wipe the witness copies
+    // h_acc = MSM of quotient polynomial coefficients with h_query (the copy is wiped on drop)
     let h_assignment = Zeroizing::new(h.iter().map(|s_i| s_i.into_bigint()).collect::<Vec<_>>());
     let h_acc = E::G1::msm_bigint(&pk.h_query, &h_assignment);
 
@@ -347,7 +346,7 @@ where
     E: Pairing,
     QAP: R1CSToQAP,
 {
-    // wipe the witness copies
+    // Wiped on drop: the quotient is computed from the witness
     let h = Zeroizing::new(QAP::witness_map_from_matrices::<
         E::ScalarField,
         GeneralEvaluationDomain<E::ScalarField>,

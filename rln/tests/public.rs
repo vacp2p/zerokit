@@ -171,7 +171,8 @@ mod test {
     #[test]
     fn test_rln_zkey_graph_mismatch_fails_proof_generation() {
         let rln_witness = random_rln_witness(DEFAULT_TREE_DEPTH);
-        // The zkey of the other hash, then of the other mode, fails
+        let partial_witness = RLNPartialWitnessInput::from(&rln_witness);
+        // The zkey of the other hash, then of the other mode, fails on the full and partial paths
         let rln = RLNBuilder::stateless()
             .graph(default_graph_single().clone())
             .zkey(default_zkey_poseidon2_single().clone())
@@ -180,12 +181,20 @@ mod test {
             rln.generate_proof(&rln_witness),
             Err(GenerateProofError::ZkeyGraphMismatch)
         ));
+        assert!(matches!(
+            rln.generate_partial_proof(&partial_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
         let rln = RLNBuilder::stateless()
             .graph(default_graph_single().clone())
             .zkey(default_zkey_multi().clone())
             .build();
         assert!(matches!(
             rln.generate_proof(&rln_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
+        assert!(matches!(
+            rln.generate_partial_proof(&partial_witness),
             Err(GenerateProofError::ZkeyGraphMismatch)
         ));
         // Matching resources still prove and verify
@@ -308,7 +317,7 @@ mod test {
         let ark_proof = ark_proof_from_snarkjs(&snarkjs_proof);
         assert!(rln
             .verify_with_signal(&ark_proof, &proof_values, &x)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]
@@ -388,7 +397,7 @@ mod test {
         let ark_proof = ark_proof_from_snarkjs(&snarkjs_proof);
         assert!(rln
             .verify_with_signal(&ark_proof, &proof_values, &x)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]
@@ -647,7 +656,7 @@ mod test {
         // Empty roots skip the root check
         assert!(rln
             .verify_with_roots(&proof, &proof_values, &x, &[])
-            .is_ok());
+            .unwrap());
 
         // Random roots reject
         let random_roots: Vec<Fr> = (0..5).map(|_| Fr::rand(&mut rng)).collect();
@@ -661,7 +670,7 @@ mod test {
         roots.push(rln.get_root());
         assert!(rln
             .verify_with_roots(&proof, &proof_values, &x, &roots)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]

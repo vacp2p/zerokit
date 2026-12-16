@@ -116,8 +116,8 @@ fn validate_graph(
             return Err(GraphReadError::InvalidNode(position));
         }
     }
+    // A witness holds at least the constant `1`: without it partial proving panics
     if signals.is_empty() {
-        // the witness holds the constant `1` at least
         return Err(GraphReadError::MissingSignal("witness".to_string()));
     }
     if let Some(&signal) = signals.iter().find(|&&signal| signal >= nodes.len()) {
@@ -331,7 +331,7 @@ mod test {
 
     #[test]
     fn test_graph_without_witness_signal_rejected() {
-        // The embedded graph written again with no witness signal: partial proving would panic
+        // The embedded graph, serialized again without witness signals, must fail to load
         let (nodes, _, input_mapping) =
             deserialize_witnesscalc_graph(std::io::Cursor::new(GRAPH_BYTES_SINGLE)).unwrap();
         let mut graph_data = Vec::new();

@@ -106,8 +106,8 @@ where
     /// In contrast to [`Self::set_leaves_from`], this resets the internal `next_index` to `0`
     /// before setting the input leaves. The tree keeps its current depth.
     pub fn init_tree_with_leaves(&mut self, leaves: Vec<Fr>) -> Result<(), T::Error> {
+        // Checked before the reset, so a failure leaves the tree as it was
         if leaves.len() > self.state.tree.capacity() {
-            // checked before the reset
             return Err(ZerokitMerkleTreeError::RangeTooLarge.into());
         }
         self.state.tree.reset()?;
