@@ -152,6 +152,18 @@ pub enum GenerateProofError {
     /// The circuit synthesis failed.
     #[error("Synthesis error: {0}")]
     Synthesis(#[from] SynthesisError),
+    /// The user message limit is above the range of the default circuits.
+    #[error("User message limit ({0}) is above the circuit maximum ({1})")]
+    UserMessageLimitTooLarge(Fr, u64),
+    /// The witness graph computes another protocol hash than the backend.
+    #[error("Witness graph and backend hash do not match")]
+    HasherGraphMismatch,
+    /// The proving key does not belong to the circuit of the witness graph.
+    #[error("Proving key and witness graph do not match")]
+    ZkeyGraphMismatch,
+    /// The generated proof is invalid, so the witness does not satisfy the circuit.
+    #[error("Generated proof is invalid, the witness does not satisfy the circuit")]
+    GeneratedProofInvalid,
 }
 
 /// Errors that can occur while verifying a proof.
@@ -163,6 +175,9 @@ pub enum VerifyProofError {
     /// The signal `x` did not match the value bound in the proof.
     #[error("Signal value does not match")]
     InvalidSignal,
+    /// The proof values are of another mode or slot count than the circuit.
+    #[error("Proof values have {1} public inputs, but the circuit expects {0}")]
+    PublicInputCountMismatch(usize, usize),
     /// The circuit synthesis failed.
     #[error("Synthesis error: {0}")]
     Synthesis(#[from] SynthesisError),
