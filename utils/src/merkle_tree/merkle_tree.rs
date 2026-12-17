@@ -25,6 +25,9 @@ pub trait ZerokitMerkleTree {
     type Config: Default + FromStr;
     type Error: std::error::Error + From<ZerokitMerkleTreeError>;
 
+    /// The largest supported depth: `new` returns `DepthTooLarge` above it.
+    const MAX_DEPTH: usize = 31;
+
     fn default(depth: usize) -> Result<Self, Self::Error>
     where
         Self: Sized;
