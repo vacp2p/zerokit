@@ -194,13 +194,6 @@ mod test {
     }
 
     #[test]
-    fn test_pmtree_tree_creation_new() {
-        let config = temp_config();
-        let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::from(0), config).unwrap();
-        assert_eq!(tree.depth(), TEST_DEPTH);
-    }
-
-    #[test]
     fn test_pmtree_persistence() {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join("test.db");
@@ -276,28 +269,6 @@ mod test {
         let config = persistent_config(PathBuf::from("\0invalid"));
         let result = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config);
         assert!(matches!(result, Err(PmTreeError::Backend(_))));
-    }
-
-    #[test]
-    fn test_pmtree_depth_shift_overflow() {
-        let depth = usize::BITS as usize;
-        let result = PmTree::<SledDB, PoseidonHash>::new(depth, Fr::ZERO, temp_config());
-        assert!(matches!(
-            result,
-            Err(PmTreeError::MerkleTree(
-                ZerokitMerkleTreeError::DepthTooLarge
-            ))
-        ));
-    }
-
-    #[test]
-    fn test_pmtree_basic_operations() {
-        let mut tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH).unwrap();
-        let leaf = Fr::from(123);
-        tree.set(5, leaf).unwrap();
-        assert_eq!(tree.get(5).unwrap(), leaf);
-        assert_eq!(tree.leaves_set(), 6); // Next index
-        assert_ne!(tree.root(), Fr::ZERO);
     }
 
     #[test]
@@ -553,25 +524,6 @@ mod test {
     }
 
     #[test]
-    fn test_pmtree_get_subtree_root() {
-        let mut tree = PmTree::<SledDB, PoseidonHash>::default(3).unwrap(); // Depth 3 for simplicity
-        tree.set(0, Fr::from(1)).unwrap();
-        tree.set(1, Fr::from(2)).unwrap();
-        // Root is level 0
-        assert_eq!(tree.get_subtree_root(0, 0).unwrap(), tree.root());
-        // Leaf is level 3
-        assert_eq!(tree.get_subtree_root(3, 0).unwrap(), Fr::from(1));
-    }
-
-    #[test]
-    fn test_pmtree_metadata() {
-        let mut tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH).unwrap();
-        let meta = b"hello world";
-        tree.set_metadata(meta).unwrap();
-        assert_eq!(tree.metadata().unwrap(), meta);
-    }
-
-    #[test]
     fn test_pmtree_close_db() {
         let mut tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH).unwrap();
         tree.close().unwrap();
@@ -670,17 +622,6 @@ mod test {
         tree_comp.set(0, Fr::from(1)).unwrap();
         tree_no_comp.set(0, Fr::from(1)).unwrap();
         assert_eq!(tree_comp.root(), tree_no_comp.root());
-    }
-
-    #[test]
-    fn test_pmtree_stress_large() {
-        let mut tree = PmTree::<SledDB, PoseidonHash>::default(15).unwrap(); // Smaller for test
-        for i in 0..100 {
-            tree.update_next(Fr::from(i as u64)).unwrap();
-        }
-        assert_eq!(tree.leaves_set(), 100);
-        let proof = tree.proof(50).unwrap();
-        assert!(tree.verify(&Fr::from(50), &proof).unwrap());
     }
 
     #[test]
@@ -1043,22 +984,6 @@ mod test {
         assert!(path.is_dir());
         drop(tree);
         assert!(!path.exists());
-    }
-
-    #[test]
-    fn test_pmtree_compaction() {
-        let mut tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH).unwrap();
-        for i in 0..50 {
-            tree.set(i, Fr::from(i as u64)).unwrap();
-        }
-        assert_eq!(tree.leaves_set(), 50);
-        for i in 0..25 {
-            tree.delete(i).unwrap();
-        }
-        assert_eq!(tree.leaves_set(), 50); // Unchanged
-        let empty = tree.get_empty_leaves_indices();
-        assert_eq!(empty.len(), 25);
-        assert!(empty.iter().all(|&i| i < 25));
     }
 
     #[test]

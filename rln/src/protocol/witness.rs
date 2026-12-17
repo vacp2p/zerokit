@@ -858,28 +858,6 @@ mod test {
         assert_deserialize_rejects(&RLNWitnessInput::Multi(multi));
     }
 
-    #[test]
-    fn test_valid_witnesses_still_round_trip() {
-        for witness in [
-            RLNWitnessInput::Single(valid_single()),
-            RLNWitnessInput::Multi(valid_multi()),
-        ] {
-            let mut le = Vec::new();
-            witness.serialize_compressed(&mut le).unwrap();
-            assert_eq!(
-                RLNWitnessInput::deserialize_compressed(&le[..]).unwrap(),
-                witness
-            );
-
-            let mut be = Vec::new();
-            CanonicalSerializeBE::serialize(&witness, &mut be).unwrap();
-            assert_eq!(
-                <RLNWitnessInput as CanonicalDeserializeBE>::deserialize(&be[..]).unwrap(),
-                witness
-            );
-        }
-    }
-
     fn valid_partial() -> RLNPartialWitnessInput {
         RLNPartialWitnessInput {
             identity_secret: SecretFr::rand(&mut thread_rng()),

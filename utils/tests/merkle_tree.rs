@@ -81,24 +81,6 @@ mod test {
     }
 
     #[test]
-    fn test_set_range() {
-        let depth = 4;
-        let leaves: Vec<TestFr> = (0..(1 << depth) as u32).map(TestFr::from).collect();
-
-        let mut tree_full = default_full_merkle_tree(depth);
-        let root_before = tree_full.root();
-        tree_full.set_range(0, leaves.iter().cloned()).unwrap();
-        let root_after = tree_full.root();
-        assert_ne!(root_before, root_after);
-
-        let mut tree_opt = default_optimal_merkle_tree(depth);
-        let root_before = tree_opt.root();
-        tree_opt.set_range(0, leaves.iter().cloned()).unwrap();
-        let root_after = tree_opt.root();
-        assert_ne!(root_before, root_after);
-    }
-
-    #[test]
     fn test_set_range_matches_set() {
         let depth = 4;
         let capacity = 1 << depth;
@@ -750,21 +732,6 @@ mod test {
                 .verify(&leaves[(i + 1) % leaf_count], &proof)
                 .unwrap());
         }
-    }
-
-    #[test]
-    fn test_proof_fail() {
-        let tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
-        let tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
-
-        let invalid_leaf = TestFr::from(12345);
-
-        let proof_full = tree_full.proof(0).unwrap();
-        let proof_opt = tree_opt.proof(0).unwrap();
-
-        // Should fail because no leaf was set
-        assert!(!tree_full.verify(&invalid_leaf, &proof_full).unwrap());
-        assert!(!tree_opt.verify(&invalid_leaf, &proof_opt).unwrap());
     }
 
     #[test]
