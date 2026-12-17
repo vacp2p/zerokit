@@ -253,6 +253,13 @@ where
         Ok(())
     }
 
+    fn reset(&mut self) -> Result<(), Self::Error> {
+        let metadata = std::mem::take(&mut self.metadata);
+        *self = Self::new(self.depth, self.default_leaf, Self::Config::default())?;
+        self.metadata = metadata;
+        Ok(())
+    }
+
     // Computes a merkle proof the leaf at the specified index
     fn proof(&self, leaf: usize) -> Result<FullMerkleProof<H>, Self::Error> {
         if leaf >= self.capacity() {
