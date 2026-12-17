@@ -69,9 +69,15 @@ pub enum WitnessInputSingleError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
     /// The message id was not within the user message limit.
     #[error("Message id ({0}) is not within user_message_limit ({1})")]
     InvalidMessageId(Fr, Fr),
+    /// The signal `x` was zero, which would make the share `y` equal to the identity secret.
+    #[error("Signal cannot be zero")]
+    ZeroSignal,
 }
 
 /// Errors that can occur while constructing an
@@ -86,6 +92,9 @@ pub enum WitnessInputMultiError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
     /// Field `message_ids` was empty.
     #[error("Field `message_ids` must contain at least one message_id")]
     EmptyMessageIds,
@@ -101,6 +110,9 @@ pub enum WitnessInputMultiError {
     /// A message id was not within the user message limit.
     #[error("Message id ({0}) is not within user_message_limit ({1})")]
     InvalidMessageId(Fr, Fr),
+    /// The signal `x` was zero, which would make the share `y` equal to the identity secret.
+    #[error("Signal cannot be zero")]
+    ZeroSignal,
 }
 
 /// Errors that can occur while constructing an
@@ -115,6 +127,9 @@ pub enum PartialWitnessInputError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
 }
 
 /// Errors that can occur while constructing an
@@ -152,6 +167,18 @@ pub enum GenerateProofError {
     /// The circuit synthesis failed.
     #[error("Synthesis error: {0}")]
     Synthesis(#[from] SynthesisError),
+    /// The user message limit is above the range of the default circuits.
+    #[error("User message limit ({0}) is above the circuit maximum ({1})")]
+    UserMessageLimitTooLarge(Fr, u64),
+    /// The witness graph computes another protocol hash than the backend.
+    #[error("Witness graph and backend hash do not match")]
+    HasherGraphMismatch,
+    /// The proving key does not belong to the circuit of the witness graph.
+    #[error("Proving key and witness graph do not match")]
+    ZkeyGraphMismatch,
+    /// The generated proof is invalid, so the witness does not satisfy the circuit.
+    #[error("Generated proof is invalid, the witness does not satisfy the circuit")]
+    GeneratedProofInvalid,
 }
 
 /// Errors that can occur while verifying a proof.
@@ -163,6 +190,9 @@ pub enum VerifyProofError {
     /// The signal `x` did not match the value bound in the proof.
     #[error("Signal value does not match")]
     InvalidSignal,
+    /// The proof values are of another mode or slot count than the circuit.
+    #[error("Proof values have {1} public inputs, but the circuit expects {0}")]
+    PublicInputCountMismatch(usize, usize),
     /// The circuit synthesis failed.
     #[error("Synthesis error: {0}")]
     Synthesis(#[from] SynthesisError),

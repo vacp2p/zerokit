@@ -140,16 +140,67 @@ mod test {
     }
 
     #[test]
-    fn test_rln_poseidon2_resource_mismatch() {
-        // A Poseidon2 backend over the embedded Poseidon circuit resources constructs by
-        // design, but the circuit computes Poseidon, so its proofs must fail to verify.
+    fn test_rln_hasher_graph_mismatch_fails_proof_generation() {
+        // A Poseidon2 backend over the Poseidon circuit resources builds, but proving fails
         let rln = RLNBuilder::stateless_poseidon2()
             .graph(default_graph_single().clone())
             .zkey(default_zkey_single().clone())
             .build();
         let rln_witness = random_rln_witness(DEFAULT_TREE_DEPTH);
+        assert!(matches!(
+            rln.generate_proof(&rln_witness),
+            Err(GenerateProofError::HasherGraphMismatch)
+        ));
+        let partial_witness = RLNPartialWitnessInput::from(&rln_witness);
+        let partial_proof = rln.generate_partial_proof(&partial_witness).unwrap();
+        assert!(matches!(
+            rln.finish_proof(&partial_proof, &rln_witness),
+            Err(GenerateProofError::HasherGraphMismatch)
+        ));
+        // A Poseidon backend over the Poseidon2 resources fails too
+        let rln = RLNBuilder::stateless()
+            .graph(default_graph_poseidon2_single().clone())
+            .zkey(default_zkey_poseidon2_single().clone())
+            .build();
+        assert!(matches!(
+            rln.generate_proof(&rln_witness),
+            Err(GenerateProofError::HasherGraphMismatch)
+        ));
+    }
+
+    #[test]
+    fn test_rln_zkey_graph_mismatch_fails_proof_generation() {
+        let rln_witness = random_rln_witness(DEFAULT_TREE_DEPTH);
+        let partial_witness = RLNPartialWitnessInput::from(&rln_witness);
+        // The zkey of the other hash, then of the other mode, fails on the full and partial paths
+        let rln = RLNBuilder::stateless()
+            .graph(default_graph_single().clone())
+            .zkey(default_zkey_poseidon2_single().clone())
+            .build();
+        assert!(matches!(
+            rln.generate_proof(&rln_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
+        assert!(matches!(
+            rln.generate_partial_proof(&partial_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
+        let rln = RLNBuilder::stateless()
+            .graph(default_graph_single().clone())
+            .zkey(default_zkey_multi().clone())
+            .build();
+        assert!(matches!(
+            rln.generate_proof(&rln_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
+        assert!(matches!(
+            rln.generate_partial_proof(&partial_witness),
+            Err(GenerateProofError::ZkeyGraphMismatch)
+        ));
+        // Matching resources still prove and verify
+        let rln = RLNBuilder::stateless().build();
         let (proof, proof_values) = rln.generate_proof(&rln_witness).unwrap();
-        assert!(!rln.verify(&proof, &proof_values).unwrap());
+        assert!(rln.verify(&proof, &proof_values).unwrap());
     }
 
     fn random_leaves(rng: &mut ThreadRng) -> Vec<Fr> {
@@ -266,7 +317,7 @@ mod test {
         let ark_proof = ark_proof_from_snarkjs(&snarkjs_proof);
         assert!(rln
             .verify_with_signal(&ark_proof, &proof_values, &x)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]
@@ -346,7 +397,7 @@ mod test {
         let ark_proof = ark_proof_from_snarkjs(&snarkjs_proof);
         assert!(rln
             .verify_with_signal(&ark_proof, &proof_values, &x)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]
@@ -605,7 +656,7 @@ mod test {
         // Empty roots skip the root check
         assert!(rln
             .verify_with_roots(&proof, &proof_values, &x, &[])
-            .is_ok());
+            .unwrap());
 
         // Random roots reject
         let random_roots: Vec<Fr> = (0..5).map(|_| Fr::rand(&mut rng)).collect();
@@ -619,7 +670,7 @@ mod test {
         roots.push(rln.get_root());
         assert!(rln
             .verify_with_roots(&proof, &proof_values, &x, &roots)
-            .is_ok());
+            .unwrap());
     }
 
     #[test]

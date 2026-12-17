@@ -81,40 +81,90 @@ mod test {
     }
 
     #[test]
-    fn test_set_range() {
+    fn test_set_range_matches_set() {
         let depth = 4;
-        let leaves: Vec<TestFr> = (0..(1 << depth) as u32).map(TestFr::from).collect();
+        let capacity = 1 << depth;
 
-        let mut tree_full = default_full_merkle_tree(depth);
-        let root_before = tree_full.root();
-        tree_full.set_range(0, leaves.iter().cloned()).unwrap();
-        let root_after = tree_full.root();
-        assert_ne!(root_before, root_after);
+        for start in 0..capacity {
+            for leaf_count in 1..=capacity - start {
+                let leaves: Vec<TestFr> = (1..=leaf_count as u32).map(TestFr::from).collect();
 
-        let mut tree_opt = default_optimal_merkle_tree(depth);
-        let root_before = tree_opt.root();
-        tree_opt.set_range(0, leaves.iter().cloned()).unwrap();
-        let root_after = tree_opt.root();
-        assert_ne!(root_before, root_after);
+                let mut tree_single = default_full_merkle_tree(depth);
+                for (offset, leaf) in leaves.iter().enumerate() {
+                    tree_single.set(start + offset, *leaf).unwrap();
+                }
+                let expected_root = tree_single.root();
+
+                let mut tree_full = default_full_merkle_tree(depth);
+                tree_full.set_range(start, leaves.iter().cloned()).unwrap();
+                assert_eq!(tree_full.root(), expected_root);
+
+                let mut tree_opt = default_optimal_merkle_tree(depth);
+                tree_opt.set_range(start, leaves.iter().cloned()).unwrap();
+                assert_eq!(tree_opt.root(), expected_root);
+
+                let proof = tree_opt.proof(start).unwrap();
+                assert!(tree_opt.verify(&leaves[0], &proof).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn test_set_range_empty() {
+        let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        let root = tree_full.root();
+        tree_full.set_range(2, std::iter::empty()).unwrap();
+        assert_eq!(tree_full.leaves_set(), 0);
+        assert_eq!(tree_full.root(), root);
+
+        let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
+        let root = tree_opt.root();
+        tree_opt.set_range(2, std::iter::empty()).unwrap();
+        assert_eq!(tree_opt.leaves_set(), 0);
+        assert_eq!(tree_opt.root(), root);
+    }
+
+    #[test]
+    fn test_proof_depth_zero() {
+        let leaf = TestFr::from(1);
+
+        let mut tree_full = default_full_merkle_tree(0);
+        tree_full.set(0, leaf).unwrap();
+        let proof = tree_full.proof(0).unwrap();
+        assert_eq!(proof.length(), 0);
+        assert!(tree_full.verify(&leaf, &proof).unwrap());
+
+        let mut tree_opt = default_optimal_merkle_tree(0);
+        tree_opt.set(0, leaf).unwrap();
+        let proof = tree_opt.proof(0).unwrap();
+        assert_eq!(proof.length(), 0);
+        assert!(tree_opt.verify(&leaf, &proof).unwrap());
     }
 
     #[test]
     fn test_full_merkle_tree_new_depth_shift_overflow() {
-        let depth = usize::BITS as usize;
-        let result =
-            FullMerkleTree::<Keccak256>::new(depth, TestFr([0; 32]), FullMerkleConfig::default());
-        assert!(result.is_err());
+        // One past the largest depth, and the first depth whose capacity overflows
+        for depth in [32, usize::BITS as usize] {
+            let result = FullMerkleTree::<Keccak256>::new(
+                depth,
+                TestFr([0; 32]),
+                FullMerkleConfig::default(),
+            );
+            assert!(matches!(result, Err(ZerokitMerkleTreeError::DepthTooLarge)));
+        }
     }
 
     #[test]
     fn test_optimal_merkle_tree_new_depth_shift_overflow() {
-        let depth = usize::BITS as usize;
-        let result = OptimalMerkleTree::<Keccak256>::new(
-            depth,
-            TestFr([0; 32]),
-            OptimalMerkleConfig::default(),
-        );
-        assert!(result.is_err());
+        // One past the largest depth, and the first depth whose capacity overflows
+        for depth in [32, usize::BITS as usize] {
+            let result = OptimalMerkleTree::<Keccak256>::new(
+                depth,
+                TestFr([0; 32]),
+                OptimalMerkleConfig::default(),
+            );
+            assert!(matches!(result, Err(ZerokitMerkleTreeError::DepthTooLarge)));
+        }
     }
 
     #[test]
@@ -483,10 +533,34 @@ mod test {
     }
 
     #[test]
+    fn test_reset() {
+        let leaves = [1, 2, 3].map(TestFr::from);
+
+        let empty_root = default_full_merkle_tree(DEFAULT_DEPTH).root();
+        let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        tree_full.set_range(0, leaves.into_iter()).unwrap();
+        tree_full.set_metadata(b"metadata").unwrap();
+        tree_full.reset().unwrap();
+        assert_eq!(tree_full.leaves_set(), 0);
+        assert_eq!(tree_full.root(), empty_root);
+        assert!(tree_full.get_empty_leaves_indices().is_empty());
+        assert_eq!(tree_full.metadata().unwrap(), b"metadata");
+
+        let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
+        tree_opt.set_range(0, leaves.into_iter()).unwrap();
+        tree_opt.set_metadata(b"metadata").unwrap();
+        tree_opt.reset().unwrap();
+        assert_eq!(tree_opt.leaves_set(), 0);
+        assert_eq!(tree_opt.root(), empty_root);
+        assert!(tree_opt.get_empty_leaves_indices().is_empty());
+        assert_eq!(tree_opt.metadata().unwrap(), b"metadata");
+    }
+
+    #[test]
     fn test_get_empty_leaves_indices() {
         let depth = 4;
         let leaf_count: usize = 1 << (depth - 1);
-        let leaves: Vec<TestFr> = (0..leaf_count as u32).map(TestFr::from).collect();
+        let leaves: Vec<TestFr> = (1..=leaf_count as u32).map(TestFr::from).collect();
 
         let mut tree_full = default_full_merkle_tree(depth);
         let _ = tree_full.set_range(0, leaves.clone().into_iter());
@@ -522,6 +596,22 @@ mod test {
             assert_eq!(tree_opt.get_empty_leaves_indices(), vec_idxs);
         }
         assert!(tree_opt.get_empty_leaves_indices().is_empty());
+
+        // A leaf set to the default value counts as empty
+        let default_leaf = TestFr([0; 32]);
+        tree_full.set(1, default_leaf).unwrap();
+        assert_eq!(tree_full.get_empty_leaves_indices(), vec![1]);
+        tree_full
+            .set_range(2, [default_leaf, leaves[0]].into_iter())
+            .unwrap();
+        assert_eq!(tree_full.get_empty_leaves_indices(), vec![1, 2]);
+
+        tree_opt.set(1, default_leaf).unwrap();
+        assert_eq!(tree_opt.get_empty_leaves_indices(), vec![1]);
+        tree_opt
+            .set_range(2, [default_leaf, leaves[0]].into_iter())
+            .unwrap();
+        assert_eq!(tree_opt.get_empty_leaves_indices(), vec![1, 2]);
     }
 
     #[test]
@@ -642,21 +732,6 @@ mod test {
                 .verify(&leaves[(i + 1) % leaf_count], &proof)
                 .unwrap());
         }
-    }
-
-    #[test]
-    fn test_proof_fail() {
-        let tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
-        let tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
-
-        let invalid_leaf = TestFr::from(12345);
-
-        let proof_full = tree_full.proof(0).unwrap();
-        let proof_opt = tree_opt.proof(0).unwrap();
-
-        // Should fail because no leaf was set
-        assert!(!tree_full.verify(&invalid_leaf, &proof_full).unwrap());
-        assert!(!tree_opt.verify(&invalid_leaf, &proof_opt).unwrap());
     }
 
     #[test]

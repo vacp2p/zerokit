@@ -1,5 +1,6 @@
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use bon::bon;
+use zeroize::Zeroizing;
 use zerokit_utils::{hasher::ZerokitHasher, merkle_tree::compute_tree_root};
 
 use super::{
@@ -137,6 +138,28 @@ impl RLNProofValues {
             }
         }
     }
+
+    /// Returns the circuit's public inputs in witness order (outputs first, then inputs).
+    pub(crate) fn public_inputs(&self) -> Vec<Fr> {
+        match self {
+            RLNProofValues::Single(v) => {
+                vec![v.y, v.root, v.nullifier, v.x, v.external_nullifier]
+            }
+            RLNProofValues::Multi(v) => {
+                let mut inputs =
+                    Vec::with_capacity(v.ys.len() + v.nullifiers.len() + v.selector_used.len() + 3);
+                inputs.extend_from_slice(&v.ys);
+                inputs.push(v.root);
+                inputs.extend_from_slice(&v.nullifiers);
+                inputs.push(v.x);
+                inputs.push(v.external_nullifier);
+                for &used in &v.selector_used {
+                    inputs.push(Fr::from(used));
+                }
+                inputs
+            }
+        }
+    }
 }
 
 impl RecoverSecret for RLNProofValues {
@@ -175,9 +198,14 @@ impl RLNProofValuesSingle {
         let root = compute_tree_root::<H>(leaf, &w.path_elements, &w.identity_path_index);
 
         let a_0 = &w.identity_secret;
-        let a_1 = compute_share_slope::<H>(a_0, w.external_nullifier, w.message_id);
-        let y = **a_0 + w.x * a_1;
-        let nullifier = Hasher::<H>::hash_single(a_1);
+        // Wiped on drop: `a_1` and the public share `(x, y)` give the secret
+        let a_1 = Zeroizing::new(compute_share_slope::<H>(
+            a_0,
+            w.external_nullifier,
+            w.message_id,
+        ));
+        let y = **a_0 + w.x * *a_1;
+        let nullifier = Hasher::<H>::hash_single(*a_1);
         RLNProofValuesSingle {
             y,
             root,
@@ -249,11 +277,15 @@ impl RLNProofValuesMulti {
         let mut nullifiers = Vec::with_capacity(w.message_ids.len());
         let mut selector_used = Vec::with_capacity(w.message_ids.len());
         for (message_id, &selected) in w.message_ids.iter().zip(w.selector_used.iter()) {
-            let a_1 =
-                compute_share_slope::<H>(&w.identity_secret, w.external_nullifier, *message_id);
+            // Wiped on drop: `a_1` and the public share `(x, y)` give the secret
+            let a_1 = Zeroizing::new(compute_share_slope::<H>(
+                &w.identity_secret,
+                w.external_nullifier,
+                *message_id,
+            ));
             let selector = Fr::from(selected);
-            let y = (*w.identity_secret + w.x * a_1) * selector;
-            let nullifier = Hasher::<H>::hash_single(a_1) * selector;
+            let y = (*w.identity_secret + w.x * *a_1) * selector;
+            let nullifier = Hasher::<H>::hash_single(*a_1) * selector;
             ys.push(y);
             nullifiers.push(nullifier);
             selector_used.push(selected);

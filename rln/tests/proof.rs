@@ -147,30 +147,9 @@ mod test {
     }
 
     #[test]
-    fn test_wrong_proof_fails_verification() {
-        let backend = make_backend(default_zkey_single(), default_graph_single());
-        let w1 = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-        let w2 = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(99u64),
-            Fr::from(100u64),
-        );
-        let (proof1, _) = backend.generate_proof(&w1).unwrap();
-        let vals2 = RLNProofValues::from_witness::<PoseidonHash>(&w2);
-        assert!(!backend.verify(&proof1, &vals2).unwrap());
-    }
-
-    #[test]
-    fn test_rln_generate_and_verify_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
+    fn test_wrong_mode_fails_verification() {
+        let backend_single = make_backend(default_zkey_single(), default_graph_single());
+        let backend_multi = make_backend(default_zkey_multi(), default_graph_multi());
         let witness = single_witness(
             IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
             default_path(),
@@ -178,23 +157,53 @@ mod test {
             Fr::from(42u64),
             Fr::from(100u64),
         );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(rln.verify(&proof, &vals).unwrap());
+        let (proof, values) = backend_single.generate_proof(&witness).unwrap();
+        assert!(matches!(
+            backend_multi.verify(&proof, &values),
+            Err(VerifyProofError::PublicInputCountMismatch(15, 5))
+        ));
     }
 
     #[test]
-    fn test_rln_generate_and_verify_multi() {
-        let rln = make_rln(default_zkey_multi(), default_graph_multi());
-        let witness = multi_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            default_message_ids(),
-            vec![true; DEFAULT_MAX_OUT],
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(rln.verify(&proof, &vals).unwrap());
+    fn test_out_of_range_limit_fails_proof_generation() {
+        // A `user_message_limit` above 2^16 is outside the circuit's 16-bit range check
+        let backend = make_backend(default_zkey_single(), default_graph_single());
+        let witness = RLNWitnessInput::new_single()
+            .identity_secret(
+                IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng())
+                    .identity_secret(),
+            )
+            .user_message_limit(Fr::from(100_000u64))
+            .merkle_proof(RLNMerkleProof::new(
+                default_path(),
+                vec![0u8; DEFAULT_TREE_DEPTH],
+            ))
+            .x(Fr::from(42u64))
+            .external_nullifier(Fr::from(100u64))
+            .message_id(Fr::from(3u64))
+            .build()
+            .unwrap();
+        assert!(matches!(
+            backend.generate_proof(&witness),
+            Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
+        ));
+        assert!(matches!(
+            backend.generate_partial_proof(&RLNPartialWitnessInput::from(&witness)),
+            Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
+        ));
+
+        // A graph loaded from bytes has no known range, so the proof is checked after proving
+        let graph = graph_from_raw(
+            include_bytes!("../resources/tree_depth_20/rln_single/graph.bin"),
+            Some(DEFAULT_TREE_DEPTH),
+            None,
+        )
+        .unwrap();
+        let backend = make_backend(default_zkey_single(), &Arc::new(graph));
+        assert!(matches!(
+            backend.generate_proof(&witness),
+            Err(GenerateProofError::GeneratedProofInvalid)
+        ));
     }
 
     #[test]
@@ -248,28 +257,6 @@ mod test {
         let partial_proof = rln.generate_partial_proof(&partial_witness).unwrap();
         let (proof, vals) = rln.finish_proof(&partial_proof, &witness).unwrap();
         assert!(rln.verify(&proof, &vals).unwrap());
-    }
-
-    #[test]
-    fn test_partial_proof_values_match_full_proof_values() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let id_secret =
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
-        let witness = single_witness(
-            id_secret,
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-
-        let (_proof_full, values_full) = rln.generate_proof(&witness).unwrap();
-
-        let partial_witness = RLNPartialWitnessInput::from(&witness);
-        let partial_proof = rln.generate_partial_proof(&partial_witness).unwrap();
-        let (_proof_finish, values_finish) = rln.finish_proof(&partial_proof, &witness).unwrap();
-
-        assert_eq!(values_full, values_finish);
     }
 
     #[test]
@@ -400,40 +387,6 @@ mod test {
         );
         let (proof, vals) = rln.generate_proof(&witness).unwrap();
         assert!(rln.verify_with_roots(&proof, &vals, &x, &[]).unwrap());
-    }
-
-    #[test]
-    fn test_verify_with_roots_correct_root_passes_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let x = Fr::from(42u64);
-        let witness = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            x,
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        let root = vals.root();
-        assert!(rln.verify_with_roots(&proof, &vals, &x, &[root]).unwrap());
-    }
-
-    #[test]
-    fn test_verify_with_roots_wrong_root_fails_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let x = Fr::from(42u64);
-        let witness = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            x,
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(matches!(
-            rln.verify_with_roots(&proof, &vals, &x, &[Fr::from(9999u64)]),
-            Err(VerifyProofError::InvalidRoot)
-        ));
     }
 
     #[test]

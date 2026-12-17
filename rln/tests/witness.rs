@@ -243,6 +243,71 @@ mod test {
     }
 
     #[test]
+    fn test_witness_path_index_and_signal_validation() {
+        let mut rng = thread_rng();
+        let identity_secret = SecretFr::rand(&mut rng);
+        let merkle_proof = random_merkle_proof(DEFAULT_TREE_DEPTH);
+        let x = hash_to_field_le(&rng.gen::<[u8; 32]>());
+        let external_nullifier = hash_to_field_le(&rng.gen::<[u8; 32]>());
+
+        let mut identity_path_index = merkle_proof.identity_path_index().to_vec();
+        identity_path_index[3] = 2;
+        let non_bit_merkle_proof =
+            RLNMerkleProof::new(merkle_proof.path_elements().to_vec(), identity_path_index);
+
+        let new_single = |merkle_proof: &RLNMerkleProof, x: Fr| {
+            RLNWitnessInput::new_single()
+                .identity_secret(identity_secret.clone())
+                .user_message_limit(Fr::from(10))
+                .merkle_proof(merkle_proof.clone())
+                .x(x)
+                .external_nullifier(external_nullifier)
+                .message_id(Fr::from(1))
+                .build()
+        };
+        let new_multi = |merkle_proof: &RLNMerkleProof, x: Fr| {
+            RLNWitnessInput::new_multi()
+                .identity_secret(identity_secret.clone())
+                .user_message_limit(Fr::from(10))
+                .merkle_proof(merkle_proof.clone())
+                .x(x)
+                .external_nullifier(external_nullifier)
+                .message_ids(vec![Fr::from(1)])
+                .selector_used(vec![true])
+                .build()
+        };
+
+        // Path index other than 0 or 1 fails
+        assert!(matches!(
+            new_single(&non_bit_merkle_proof, x),
+            Err(WitnessInputSingleError::InvalidPathIndex(2))
+        ));
+        assert!(matches!(
+            new_multi(&non_bit_merkle_proof, x),
+            Err(WitnessInputMultiError::InvalidPathIndex(2))
+        ));
+        let result = RLNPartialWitnessInput::new()
+            .identity_secret(identity_secret.clone())
+            .user_message_limit(Fr::from(10))
+            .merkle_proof(non_bit_merkle_proof.clone())
+            .build();
+        assert!(matches!(
+            result,
+            Err(PartialWitnessInputError::InvalidPathIndex(2))
+        ));
+
+        // x == 0 fails
+        assert!(matches!(
+            new_single(&merkle_proof, Fr::from(0)),
+            Err(WitnessInputSingleError::ZeroSignal)
+        ));
+        assert!(matches!(
+            new_multi(&merkle_proof, Fr::from(0)),
+            Err(WitnessInputMultiError::ZeroSignal)
+        ));
+    }
+
+    #[test]
     fn test_witness_tree_depth_mismatch_against_graph_fails() {
         let rln = RLNBuilder::stateless().build();
         let mut rng = thread_rng();

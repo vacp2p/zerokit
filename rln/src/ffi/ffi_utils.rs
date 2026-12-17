@@ -2,6 +2,7 @@
 
 use std::ops::Deref;
 
+use ark_serialize::{Compress, Validate};
 use rand::{rngs::ThreadRng, thread_rng};
 use rand_chacha::ChaCha20Rng;
 use safer_ffi::{
@@ -10,7 +11,7 @@ use safer_ffi::{
     prelude::{repr_c, ReprC},
 };
 
-use crate::prelude::*;
+use crate::{prelude::*, protocol::deserialize_vec_with_mode};
 
 // FFI_Result
 
@@ -278,7 +279,7 @@ pub fn ffi_vec_fr_to_bytes_be(
 pub fn ffi_vec_fr_from_bytes_le(
     bytes: &repr_c::Vec<u8>,
 ) -> FFI_Result<repr_c::Vec<FFI_Fr>, repr_c::String> {
-    match Vec::<Fr>::deserialize_compressed(&bytes[..]) {
+    match deserialize_vec_with_mode(&bytes[..], Compress::Yes, Validate::Yes) {
         Ok(vec_fr) => {
             let vec_fr: Vec<FFI_Fr> = vec_fr.into_iter().map(FFI_Fr).collect();
             FFI_Result {
@@ -368,7 +369,7 @@ pub fn ffi_vec_u8_to_bytes_be(
 pub fn ffi_vec_u8_from_bytes_le(
     bytes: &repr_c::Vec<u8>,
 ) -> FFI_Result<repr_c::Vec<u8>, repr_c::String> {
-    match Vec::<u8>::deserialize_compressed(&bytes[..]) {
+    match deserialize_vec_with_mode(&bytes[..], Compress::Yes, Validate::Yes) {
         Ok(vec) => FFI_Result {
             ok: Some(vec.into()),
             err: None,

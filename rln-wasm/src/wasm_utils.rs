@@ -8,6 +8,21 @@ use rand_chacha::ChaCha20Rng;
 use rln::prelude::*;
 use wasm_bindgen::prelude::*;
 
+/// Byte size of the `u64` little-endian length prefix written before a variable-length vector.
+const VEC_LEN_BYTE_SIZE: usize = 8;
+
+/// Checks that the length prefix of a little-endian vector fits in the remaining `bytes`.
+fn check_vec_len_prefix(bytes: &[u8], element_byte_size: usize) -> Result<(), String> {
+    if let Some(len_buf) = bytes.get(..VEC_LEN_BYTE_SIZE) {
+        let count = u64::from_le_bytes(len_buf.try_into().map_err(|_| "Invalid length prefix")?);
+        let max_count = (bytes.len() - VEC_LEN_BYTE_SIZE) / element_byte_size;
+        if count > max_count as u64 {
+            return Err("Length prefix is larger than the remaining bytes".to_string());
+        }
+    }
+    Ok(())
+}
+
 // WasmFr
 
 #[wasm_bindgen]
@@ -133,6 +148,7 @@ impl VecWasmFr {
     #[wasm_bindgen(js_name = fromBytesLE)]
     pub fn from_bytes_le(bytes: &Uint8Array) -> Result<VecWasmFr, String> {
         let bytes_vec = bytes.to_vec();
+        check_vec_len_prefix(&bytes_vec, Fr::default().compressed_size())?;
         Vec::<Fr>::deserialize_compressed(&bytes_vec[..])
             .map(VecWasmFr)
             .map_err(|err| err.to_string())
@@ -223,6 +239,7 @@ impl WasmUint8ArrayUtils {
     #[wasm_bindgen(js_name = fromBytesLE)]
     pub fn from_bytes_le(bytes: &Uint8Array) -> Result<Uint8Array, String> {
         let bytes_vec = bytes.to_vec();
+        check_vec_len_prefix(&bytes_vec, 1)?;
         Vec::<u8>::deserialize_compressed(&bytes_vec[..])
             .map(|vec_u8| Uint8Array::from(&vec_u8[..]))
             .map_err(|err| err.to_string())

@@ -7,6 +7,7 @@ use ark_ff::{BigInt, BigInteger, One, PrimeField, Zero};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use ruint::{aliases::U256, uint};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::proto;
 use crate::circuit::Fr;
@@ -247,7 +248,7 @@ pub(crate) fn evaluate(
     outputs: &[usize],
 ) -> Result<Vec<Fr>, String> {
     // Evaluate the graph.
-    let mut values = Vec::with_capacity(nodes.len());
+    let mut values = Zeroizing::new(Vec::with_capacity(nodes.len()));
     for &node in nodes.iter() {
         let value = match node {
             Node::Constant(c) => u256_to_fr(&c)?,
@@ -274,7 +275,7 @@ pub(crate) fn evaluate_partial(
     inputs: &[Option<U256>],
     outputs: &[usize],
 ) -> Result<Vec<Option<Fr>>, String> {
-    let mut values = Vec::with_capacity(nodes.len());
+    let mut values = Zeroizing::new(Vec::with_capacity(nodes.len()));
     for &node in nodes.iter() {
         let value = match node {
             Node::Constant(c) => Some(u256_to_fr(&c)?),
@@ -465,7 +466,7 @@ fn u_lt(a: &U256, b: &U256) -> U256 {
 
 #[cfg(test)]
 mod test {
-    use std::{ops::Div, str::FromStr};
+    use std::str::FromStr;
 
     use ruint::uint;
     use serde_json;
@@ -702,21 +703,5 @@ mod test {
         assert_eq!(bit_or(a, b).unwrap(), Fr::from(7u64));
         assert_eq!(bit_xor(a, b).unwrap(), Fr::from(6u64));
         assert_eq!(bit_and(a, b).unwrap(), Fr::from(1u64));
-    }
-
-    #[test]
-    fn test_x() {
-        let x = M.div(uint!(2_U256));
-
-        println!("x: {:?}", x.as_limbs());
-        println!("x: {M}");
-    }
-
-    #[test]
-    fn test_2() {
-        let nodes: Vec<Node> = vec![];
-        // let node = nodes[0];
-        let node = nodes.first();
-        println!("{node:?}");
     }
 }

@@ -25,6 +25,9 @@ pub trait ZerokitMerkleTree {
     type Config: Default + FromStr;
     type Error: std::error::Error + From<ZerokitMerkleTreeError>;
 
+    /// The largest supported depth: `new` returns `DepthTooLarge` above it.
+    const MAX_DEPTH: usize = 31;
+
     fn default(depth: usize) -> Result<Self, Self::Error>
     where
         Self: Sized;
@@ -124,6 +127,8 @@ pub trait ZerokitMerkleTree {
         leaf: <Self::Hasher as ZerokitHasher>::Scalar,
     ) -> Result<(), Self::Error>;
     fn delete(&mut self, index: usize) -> Result<(), Self::Error>;
+    /// Resets the tree to its default state in place, keeping its depth, config and metadata.
+    fn reset(&mut self) -> Result<(), Self::Error>;
     fn proof(&self, index: usize) -> Result<Self::Proof, Self::Error>;
     fn verify(
         &self,
