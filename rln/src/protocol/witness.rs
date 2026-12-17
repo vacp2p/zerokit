@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
+use ark_serialize::CanonicalSerialize;
 use bon::bon;
 use zerokit_utils::{hasher::ZerokitHasher, merkle_tree::ZerokitMerkleProof};
 
@@ -22,7 +22,9 @@ use crate::{
 /// (a tree managed by the `RLN` struct), the [`ZerokitMerkleProof`] proof types
 /// (`FullMerkleProof`, `OptimalMerkleProof`, `PmTreeProof`) are typically used directly, as they
 /// convert into it via the [`From`] impl below.
-#[derive(Debug, Clone, PartialEq, CanonicalSerialize, CanonicalDeserialize)]
+///
+/// `CanonicalDeserialize` is hand-written (see `serialize.rs`) to cap the vector preallocation.
+#[derive(Debug, Clone, PartialEq, CanonicalSerialize)]
 pub struct RLNMerkleProof {
     pub(crate) path_elements: Vec<Fr>,
     pub(crate) identity_path_index: Vec<u8>,
@@ -410,8 +412,8 @@ pub struct RLNWitnessInputSingle {
 }
 
 impl RLNWitnessInputSingle {
-    /// Checks the Single-mode invariants: non-zero limit, matching path lengths,
-    /// in-range `message_id`.
+    /// Checks the Single-mode invariants: non-zero limit, matching path lengths, index bits,
+    /// in-range `message_id`, non-zero `x`.
     pub(crate) fn validate(&self) -> Result<(), WitnessInputSingleError> {
         if self.user_message_limit == Fr::from(0) {
             return Err(WitnessInputSingleError::ZeroUserMessageLimit);
@@ -422,11 +424,17 @@ impl RLNWitnessInputSingle {
                 self.identity_path_index.len(),
             ));
         }
+        if let Some(&index) = self.identity_path_index.iter().find(|&&index| index > 1) {
+            return Err(WitnessInputSingleError::InvalidPathIndex(index));
+        }
         if self.message_id >= self.user_message_limit {
             return Err(WitnessInputSingleError::InvalidMessageId(
                 self.message_id,
                 self.user_message_limit,
             ));
+        }
+        if self.x == Fr::from(0) {
+            return Err(WitnessInputSingleError::ZeroSignal);
         }
         Ok(())
     }
@@ -449,8 +457,8 @@ pub struct RLNWitnessInputMulti {
 }
 
 impl RLNWitnessInputMulti {
-    /// Checks the Multi-mode invariants: non-zero limit, matching lengths, and unique
-    /// in-range active `message_id`s.
+    /// Checks the Multi-mode invariants: non-zero limit, matching lengths, index bits, unique
+    /// in-range active `message_id`s, non-zero `x`.
     pub(crate) fn validate(&self) -> Result<(), WitnessInputMultiError> {
         if self.user_message_limit == Fr::from(0) {
             return Err(WitnessInputMultiError::ZeroUserMessageLimit);
@@ -460,6 +468,9 @@ impl RLNWitnessInputMulti {
                 self.path_elements.len(),
                 self.identity_path_index.len(),
             ));
+        }
+        if let Some(&index) = self.identity_path_index.iter().find(|&&index| index > 1) {
+            return Err(WitnessInputMultiError::InvalidPathIndex(index));
         }
         if self.message_ids.is_empty() {
             return Err(WitnessInputMultiError::EmptyMessageIds);
@@ -488,6 +499,9 @@ impl RLNWitnessInputMulti {
                     self.user_message_limit,
                 ));
             }
+        }
+        if self.x == Fr::from(0) {
+            return Err(WitnessInputMultiError::ZeroSignal);
         }
         Ok(())
     }
@@ -534,7 +548,7 @@ impl RLNPartialWitnessInput {
         }
     }
 
-    /// Checks the partial witness invariants: non-zero limit, matching path lengths.
+    /// Checks the partial witness invariants: non-zero limit, matching path lengths, index bits.
     pub(crate) fn validate(&self) -> Result<(), PartialWitnessInputError> {
         if self.user_message_limit == Fr::from(0) {
             return Err(PartialWitnessInputError::ZeroUserMessageLimit);
@@ -544,6 +558,9 @@ impl RLNPartialWitnessInput {
                 self.path_elements.len(),
                 self.identity_path_index.len(),
             ));
+        }
+        if let Some(&index) = self.identity_path_index.iter().find(|&&index| index > 1) {
+            return Err(PartialWitnessInputError::InvalidPathIndex(index));
         }
         Ok(())
     }
