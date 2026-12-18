@@ -10,6 +10,7 @@ mod zk;
 
 pub use keygen::{ExtendedIdentityKeys, IdentityKeys};
 pub use proof::{RLNProof, RLNProofValues, RLNProofValuesMulti, RLNProofValuesSingle};
+pub(crate) use serialize::deserialize_vec_with_mode;
 pub use serialize::{
     CanonicalDeserializeBE, CanonicalDeserializeMixed, CanonicalSerializeBE,
     CanonicalSerializeMixed,

@@ -216,6 +216,10 @@ mod test {
             );
         }
 
+        // A length prefix larger than the remaining bytes must be rejected
+        let oversized_le = Uint8Array::from(&u64::MAX.to_le_bytes()[..]);
+        assert!(VecWasmFr::from_bytes_le(&oversized_le).is_err());
+
         let vec_wasmfr_from_be = match VecWasmFr::from_bytes_be(&bytes_be) {
             Ok(v) => v,
             Err(err) => panic!("VecWasmFr::from_bytes_be call failed: {}", err),
