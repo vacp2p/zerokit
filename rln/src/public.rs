@@ -3,7 +3,10 @@
 use std::{marker::PhantomData, sync::Arc};
 
 use bon::bon;
-use zerokit_utils::{hasher::ZerokitHasher, merkle_tree::ZerokitMerkleTree};
+use zerokit_utils::{
+    hasher::ZerokitHasher,
+    merkle_tree::{ZerokitMerkleTree, ZerokitMerkleTreeError},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::circuit::{
@@ -103,8 +106,11 @@ where
     /// In contrast to [`Self::set_leaves_from`], this resets the internal `next_index` to `0`
     /// before setting the input leaves. The tree keeps its current depth.
     pub fn init_tree_with_leaves(&mut self, leaves: Vec<Fr>) -> Result<(), T::Error> {
-        let depth = self.state.tree.depth();
-        self.state.tree = T::default(depth)?;
+        // Checked before the reset, so a failure leaves the tree as it was
+        if leaves.len() > self.state.tree.capacity() {
+            return Err(ZerokitMerkleTreeError::RangeTooLarge.into());
+        }
+        self.state.tree.reset()?;
         self.set_leaves_from(0, leaves)
     }
 
