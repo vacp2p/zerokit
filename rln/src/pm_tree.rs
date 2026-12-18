@@ -93,10 +93,8 @@ pub struct PmTree<D: Database, H: PmTreeHasher> {
     /// The indices of leaves which are set into zero upto `next_index`.
     /// Set to 0 if the leaf is empty and set to 1 in otherwise.
     ///
-    /// On reload, occupancy is rebuilt from stored values (sled keeps only values), so a leaf
-    /// explicitly written with `default_leaf` reads as empty after a close/reopen. Affects only the
-    /// raw `set`/`set_range`/`override_range`/`update_next` API; RLN leaves are rate commitments,
-    /// never default.
+    /// A leaf written with the default value counts as empty, so the cache matches the one rebuilt
+    /// from stored values on reload (sled keeps only values).
     cached_leaves_indices: Vec<u8>,
     /// Metadata that an application may use to store additional information
     metadata: Vec<u8>,
@@ -303,6 +301,8 @@ where
     type Config = D::Config;
     type Error = PmTreeError;
 
+    const MAX_DEPTH: usize = MAX_DEPTH;
+
     fn default(depth: usize) -> Result<Self, Self::Error> {
         let default_config = Self::Config::default();
         Self::new(depth, Self::Hasher::default_leaf(), default_config)
@@ -314,7 +314,7 @@ where
         default_leaf: <H as ZerokitHasher>::Scalar,
         config: Self::Config,
     ) -> Result<Self, Self::Error> {
-        if depth >= usize::BITS as usize || depth > MAX_DEPTH {
+        if depth > Self::MAX_DEPTH {
             return Err(ZerokitMerkleTreeError::DepthTooLarge.into());
         }
         // `pmtree` always uses the default leaf of its hash, so another one cannot be applied
@@ -408,7 +408,7 @@ where
             return Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds.into());
         }
         self.tree.set(index, leaf)?;
-        self.cached_leaves_indices[index] = 1;
+        self.cached_leaves_indices[index] = u8::from(leaf != H::default_leaf());
         Ok(())
     }
 
@@ -427,8 +427,9 @@ where
             return Err(ZerokitMerkleTreeError::RangeTooLarge.into());
         }
         self.tree.set_range(start, &v)?;
-        for i in start..start + v.len() {
-            self.cached_leaves_indices[i] = 1
+        let default_leaf = H::default_leaf();
+        for (offset, leaf) in v.iter().enumerate() {
+            self.cached_leaves_indices[start + offset] = u8::from(*leaf != default_leaf);
         }
         Ok(())
     }
@@ -484,12 +485,12 @@ where
         }
         self.tree.batch_set(&pairs)?;
 
-        // Mirror the writes in the empty-leaves cache: deletes -> 0, writes -> 1.
+        // Mirror the writes in the empty-leaves cache: deletes -> 0, non-default writes -> 1.
         for &index in &deletes {
             self.cached_leaves_indices[index] = 0;
         }
-        for offset in 0..leaves.len() {
-            self.cached_leaves_indices[start + offset] = 1;
+        for (offset, leaf) in leaves.iter().enumerate() {
+            self.cached_leaves_indices[start + offset] = u8::from(*leaf != default_leaf);
         }
         Ok(())
     }
@@ -502,7 +503,7 @@ where
         }
         let index = self.tree.leaves_set();
         self.tree.update_next(leaf)?;
-        self.cached_leaves_indices[index] = 1;
+        self.cached_leaves_indices[index] = u8::from(leaf != H::default_leaf());
         Ok(())
     }
 

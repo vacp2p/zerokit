@@ -319,7 +319,8 @@ mod test {
         tree.set_range(1, leaves.into_iter()).unwrap();
         assert_eq!(tree.get(1).unwrap(), Fr::from(0));
         assert_eq!(tree.get(4).unwrap(), Fr::from(3));
-        assert_eq!(tree.get_empty_leaves_indices(), vec![0]);
+        // Leaf 1 is set to the default value, so it counts as empty
+        assert_eq!(tree.get_empty_leaves_indices(), vec![0, 1]);
     }
 
     #[test]
@@ -523,6 +524,13 @@ mod test {
         assert!(empty.contains(&0));
         assert!(empty.contains(&1));
         assert!(!empty.contains(&2));
+
+        // A leaf set to the default value counts as empty
+        tree.set(3, Fr::from(0)).unwrap();
+        tree.set_range(4, [Fr::from(0), Fr::from(5)].into_iter())
+            .unwrap();
+        tree.update_next(Fr::from(0)).unwrap();
+        assert_eq!(tree.get_empty_leaves_indices(), vec![0, 1, 3, 4, 6]);
     }
 
     #[test]
@@ -756,12 +764,13 @@ mod test {
             assert_eq!(tree.depth(), 0);
             assert_eq!(tree.capacity(), 1);
         }
-        // Depth 32
-        let result = PmTree::<SledDB, PoseidonHash>::default(32);
-        if let Ok(tree) = result {
-            assert_eq!(tree.depth(), 32);
-            assert_eq!(tree.capacity(), 1usize << 32);
-        }
+        // Depth 32 is one past the largest depth
+        assert!(matches!(
+            PmTree::<SledDB, PoseidonHash>::default(32),
+            Err(PmTreeError::MerkleTree(
+                ZerokitMerkleTreeError::DepthTooLarge
+            ))
+        ));
     }
 
     #[test]
