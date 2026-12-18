@@ -1,6 +1,7 @@
 use ark_groth16::Groth16;
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use ark_std::{rand::thread_rng, UniformRand};
+use zeroize::Zeroizing;
 use zerokit_utils::hasher::ZerokitHasher;
 
 use crate::{
@@ -105,7 +106,7 @@ where
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
 
-        let full_assignment = witness.calc_witness(&self.graph)?;
+        let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);
@@ -187,7 +188,7 @@ where
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
 
-        let full_assignment = witness.calc_witness(&self.graph)?;
+        let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);

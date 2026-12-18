@@ -11,6 +11,7 @@ use rayon::iter::{
     IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
     IntoParallelRefMutIterator, ParallelIterator,
 };
+use zeroize::Zeroizing;
 
 /// Implements the witness map used by snarkjs. The arkworks witness map calculates the
 /// coefficients of H through computing (AB-C)/Z in the evaluation domain and going back to the
@@ -38,8 +39,9 @@ impl R1CSToQAP for CircomReduction {
             D::new(num_constraints + num_inputs).ok_or(SynthesisError::PolynomialDegreeTooLarge)?;
         let domain_size = domain.size();
 
-        let mut a = vec![zero; domain_size];
-        let mut b = vec![zero; domain_size];
+        // Wiped on drop: these hold values computed from the witness
+        let mut a = Zeroizing::new(vec![zero; domain_size]);
+        let mut b = Zeroizing::new(vec![zero; domain_size]);
 
         #[allow(unexpected_cfgs)]
         cfg_iter_mut!(a[..num_constraints])
@@ -57,11 +59,11 @@ impl R1CSToQAP for CircomReduction {
             a[start..end].clone_from_slice(&full_assignment[..num_inputs]);
         }
 
-        let mut c = vec![zero; domain_size];
+        let mut c = Zeroizing::new(vec![zero; domain_size]);
         #[allow(unexpected_cfgs)]
         cfg_iter_mut!(c[..num_constraints])
-            .zip(&a)
-            .zip(&b)
+            .zip(cfg_iter!(a))
+            .zip(cfg_iter!(b))
             .for_each(|((c_i, &a), &b)| {
                 *c_i = a * b;
             });
@@ -91,8 +93,8 @@ impl R1CSToQAP for CircomReduction {
 
         #[allow(unexpected_cfgs)]
         cfg_iter_mut!(ab)
-            .zip(c)
-            .for_each(|(ab_i, c_i)| *ab_i -= &c_i);
+            .zip(cfg_iter!(c))
+            .for_each(|(ab_i, c_i)| *ab_i -= c_i);
 
         Ok(ab)
     }

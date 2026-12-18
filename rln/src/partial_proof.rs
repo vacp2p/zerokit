@@ -11,12 +11,13 @@ use ark_relations::r1cs::{
 };
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use ark_std::{marker::PhantomData, ops::Mul, rand::RngCore, vec::Vec, UniformRand};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// A partial assignment (witness).
 ///
 /// `None` means "unknown" or changing part of the witness, `Some` means fixed and can be
 /// precomputed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct PartialAssignment<F: PrimeField> {
     /// Assignment entries, ordered as (public inputs excluding 1) || (witness/aux)
     pub values: Vec<Option<F>>,
@@ -33,6 +34,8 @@ where
 }
 
 /// Precomputed partial proof elements for a given `PartialAssignment`
+///
+/// Warning: this has no blinding yet, so sharing it can link the proofs of a member
 #[derive(Debug, Clone, PartialEq, CanonicalSerialize, CanonicalDeserialize)]
 pub struct PartialProof<E: Pairing> {
     /// For each entry in `PartialAssignment::values`.
@@ -105,7 +108,9 @@ fn msm<G: CurveGroup>(points: &[G::Affine], scalars: &[G::ScalarField]) -> G {
     if points.is_empty() {
         return G::zero();
     }
-    let scalars_bigint = scalars.iter().map(|s| s.into_bigint()).collect::<Vec<_>>();
+    // Wiped on drop: a copy of the witness scalars
+    let scalars_bigint =
+        Zeroizing::new(scalars.iter().map(|s| s.into_bigint()).collect::<Vec<_>>());
     G::msm_bigint(points, &scalars_bigint)
 }
 
@@ -132,7 +137,8 @@ fn create_partial_proof_from_assignment<E: Pairing>(
 
     let known_len = mask.iter().filter(|&&known| known).count();
     let mut a1_points = Vec::with_capacity(known_len);
-    let mut scalars = Vec::with_capacity(known_len); // these are the public input + known witnesses
+    // these are the public input + known witnesses, wiped on drop
+    let mut scalars = Zeroizing::new(Vec::with_capacity(known_len));
     let mut b1_points = Vec::with_capacity(known_len);
     let mut b2_points = Vec::with_capacity(known_len);
 
@@ -147,7 +153,8 @@ fn create_partial_proof_from_assignment<E: Pairing>(
     }
 
     let mut l_points = Vec::with_capacity(known_len);
-    let mut l_scalars = Vec::with_capacity(known_len); // these are the public inputs and known witnesses
+    // these are the public inputs and known witnesses, wiped on drop
+    let mut l_scalars = Zeroizing::new(Vec::with_capacity(known_len));
     let aux_start = num_inputs - 1; // skip the public input and "1"
     for (i, val) in partial_assignment.values.iter().enumerate().skip(aux_start) {
         if let Some(s) = val {
@@ -206,7 +213,8 @@ fn finish_partial_proof_with_assignment<E: Pairing>(
 
     let unknown_len = partial.mask.iter().filter(|&&known| !known).count();
     let mut a1_points = Vec::with_capacity(unknown_len);
-    let mut scalars = Vec::with_capacity(unknown_len); // these are the public input + known witnesses
+    // these are the remaining witnesses, wiped on drop
+    let mut scalars = Zeroizing::new(Vec::with_capacity(unknown_len));
     let mut b1_points = Vec::with_capacity(unknown_len);
     let mut b2_points = Vec::with_capacity(unknown_len);
 
@@ -221,7 +229,7 @@ fn finish_partial_proof_with_assignment<E: Pairing>(
 
     let aux_start = num_inputs - 1;
     let mut l_points = Vec::with_capacity(unknown_len);
-    let mut l_scalars = Vec::with_capacity(unknown_len);
+    let mut l_scalars = Zeroizing::new(Vec::with_capacity(unknown_len));
     for (i, s_i) in full_assignment.iter().enumerate().skip(aux_start) {
         if !partial.mask[i] {
             l_points.push(pk.l_query[i - aux_start]);
@@ -257,8 +265,8 @@ fn finish_partial_proof_with_assignment<E: Pairing>(
     g2_b += &s_g2;
     // l_acc = partial_pi_c + remaining L MSM
     let l_acc = partial.partial_pi_c + l_msm_rem;
-    // h_acc = MSM of quotient polynomial coefficients with h_query
-    let h_assignment = h.iter().map(|s_i| s_i.into_bigint()).collect::<Vec<_>>();
+    // h_acc = MSM of quotient polynomial coefficients with h_query (the copy is wiped on drop)
+    let h_assignment = Zeroizing::new(h.iter().map(|s_i| s_i.into_bigint()).collect::<Vec<_>>());
     let h_acc = E::G1::msm_bigint(&pk.h_query, &h_assignment);
 
     let r_s_delta_g1 = pk.delta_g1 * (r * s);
@@ -295,10 +303,16 @@ where
     E: Pairing,
     QAP: R1CSToQAP,
 {
-    let h = QAP::witness_map_from_matrices::<
+    // Wiped on drop: the quotient is computed from the witness
+    let h = Zeroizing::new(QAP::witness_map_from_matrices::<
         E::ScalarField,
         GeneralEvaluationDomain<E::ScalarField>,
-    >(matrices, num_inputs, num_constraints, full_assignment_qap)?;
+    >(
+        matrices,
+        num_inputs,
+        num_constraints,
+        full_assignment_qap,
+    )?);
 
     // take (instance excluding "1" || witness)
     finish_partial_proof_with_assignment(pk, partial, &full_assignment_qap[1..], &h, r, s)
