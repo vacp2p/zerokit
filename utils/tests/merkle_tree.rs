@@ -115,14 +115,25 @@ mod test {
 
                 let mut tree_full = default_full_merkle_tree(depth);
                 tree_full.set_range(start, leaves.iter().cloned()).unwrap();
-                assert_eq!(tree_full.root(), expected_root);
+                assert_eq!(
+                    tree_full.root(),
+                    expected_root,
+                    "FullMerkleTree root, start {start}, leaf_count {leaf_count}"
+                );
 
                 let mut tree_opt = default_optimal_merkle_tree(depth);
                 tree_opt.set_range(start, leaves.iter().cloned()).unwrap();
-                assert_eq!(tree_opt.root(), expected_root);
+                assert_eq!(
+                    tree_opt.root(),
+                    expected_root,
+                    "OptimalMerkleTree root, start {start}, leaf_count {leaf_count}"
+                );
 
                 let proof = tree_opt.proof(start).unwrap();
-                assert!(tree_opt.verify(&leaves[0], &proof).unwrap());
+                assert!(
+                    tree_opt.verify(&leaves[0], &proof).unwrap(),
+                    "OptimalMerkleTree proof, start {start}, leaf_count {leaf_count}"
+                );
             }
         }
     }

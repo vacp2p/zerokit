@@ -249,7 +249,6 @@ where
         }
         let default_leaf = self.default_leaf;
         self.set(index, default_leaf)?;
-        self.cached_leaves_indices[index] = 0;
         Ok(())
     }
 
