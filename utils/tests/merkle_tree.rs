@@ -562,6 +562,30 @@ mod test {
     }
 
     #[test]
+    fn test_reset() {
+        let leaves = [1, 2, 3].map(TestFr::from);
+
+        let empty_root = default_full_merkle_tree(DEFAULT_DEPTH).root();
+        let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        tree_full.set_range(0, leaves.into_iter()).unwrap();
+        tree_full.set_metadata(b"metadata").unwrap();
+        tree_full.reset().unwrap();
+        assert_eq!(tree_full.leaves_set(), 0);
+        assert_eq!(tree_full.root(), empty_root);
+        assert!(tree_full.get_empty_leaves_indices().is_empty());
+        assert_eq!(tree_full.metadata().unwrap(), b"metadata");
+
+        let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
+        tree_opt.set_range(0, leaves.into_iter()).unwrap();
+        tree_opt.set_metadata(b"metadata").unwrap();
+        tree_opt.reset().unwrap();
+        assert_eq!(tree_opt.leaves_set(), 0);
+        assert_eq!(tree_opt.root(), empty_root);
+        assert!(tree_opt.get_empty_leaves_indices().is_empty());
+        assert_eq!(tree_opt.metadata().unwrap(), b"metadata");
+    }
+
+    #[test]
     fn test_get_empty_leaves_indices() {
         let depth = 4;
         let leaf_count: usize = 1 << (depth - 1);
