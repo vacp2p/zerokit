@@ -226,6 +226,13 @@ where
         Ok(())
     }
 
+    fn reset(&mut self) -> Result<(), Self::Error> {
+        self.nodes.clear();
+        self.cached_leaves_indices.fill(0);
+        self.next_index = 0;
+        Ok(())
+    }
+
     /// Computes a merkle proof the leaf at the specified index
     fn proof(&self, index: usize) -> Result<Self::Proof, Self::Error> {
         if index >= self.capacity() {

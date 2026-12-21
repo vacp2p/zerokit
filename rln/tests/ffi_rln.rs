@@ -302,8 +302,8 @@ mod test {
         let rln_raw = unwrap_ok!(
             ffi_rln_new_with_pm_tree(
                 DEFAULT_TREE_DEPTH,
-                &zkey_data.into(),
-                &graph_data.into(),
+                &zkey_data.clone().into(),
+                &graph_data.clone().into(),
                 config.as_c_str().into(),
             ),
             "ffi_rln_new_with_pm_tree",
@@ -311,6 +311,19 @@ mod test {
         let root_raw = get_root_ok(&rln_raw);
 
         assert_eq!(*root_default, *root_raw);
+
+        // A config file over 1 MiB must be rejected
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let config_path = temp_dir.path().join("config.json");
+        std::fs::write(&config_path, vec![b' '; 1024 * 1024 + 1]).unwrap();
+        let config = std::ffi::CString::new(config_path.to_str().unwrap()).unwrap();
+        let result = ffi_rln_new_with_pm_tree(
+            DEFAULT_TREE_DEPTH,
+            &zkey_data.into(),
+            &graph_data.into(),
+            config.as_c_str().into(),
+        );
+        assert!(result.ok.is_none());
     }
 
     #[test]
