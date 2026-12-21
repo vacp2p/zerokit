@@ -613,22 +613,22 @@ impl CanonicalSerializeBE for RLNWitnessInputSingle {
     fn serialize<W: Write>(&self, mut writer: W) -> Result<(), Self::Error> {
         self.identity_secret.serialize(&mut writer)?;
         self.user_message_limit.serialize(&mut writer)?;
+        self.message_id.serialize(&mut writer)?;
         self.path_elements.serialize(&mut writer)?;
         self.identity_path_index.serialize(&mut writer)?;
         self.x.serialize(&mut writer)?;
         self.external_nullifier.serialize(&mut writer)?;
-        self.message_id.serialize(&mut writer)?;
         Ok(())
     }
 
     fn serialized_size(&self) -> usize {
         CanonicalSerializeBE::serialized_size(&self.identity_secret)
             + CanonicalSerializeBE::serialized_size(&self.user_message_limit)
+            + CanonicalSerializeBE::serialized_size(&self.message_id)
             + CanonicalSerializeBE::serialized_size(&self.path_elements)
             + CanonicalSerializeBE::serialized_size(&self.identity_path_index)
             + CanonicalSerializeBE::serialized_size(&self.x)
             + CanonicalSerializeBE::serialized_size(&self.external_nullifier)
-            + CanonicalSerializeBE::serialized_size(&self.message_id)
     }
 }
 
@@ -638,19 +638,19 @@ impl CanonicalDeserializeBE for RLNWitnessInputSingle {
     fn deserialize<R: Read>(mut reader: R) -> Result<Self, Self::Error> {
         let identity_secret = SecretFr::deserialize(&mut reader)?;
         let user_message_limit = Fr::deserialize(&mut reader)?;
+        let message_id = Fr::deserialize(&mut reader)?;
         let path_elements = Vec::<Fr>::deserialize(&mut reader)?;
         let identity_path_index = Vec::<u8>::deserialize(&mut reader)?;
         let x = Fr::deserialize(&mut reader)?;
         let external_nullifier = Fr::deserialize(&mut reader)?;
-        let message_id = Fr::deserialize(&mut reader)?;
         let value = Self {
             identity_secret,
             user_message_limit,
+            message_id,
             path_elements,
             identity_path_index,
             x,
             external_nullifier,
-            message_id,
         };
         value.validate()?;
         Ok(value)

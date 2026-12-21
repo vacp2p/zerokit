@@ -7,8 +7,6 @@ pub enum ZKeyReadError {
     EmptyBytes,
     #[error("{0}")]
     SerializationError(#[from] SerializationError),
-    #[error("Invalid zkey structure")]
-    InvalidStructure,
 }
 
 /// Errors that can occur during witness calculation graph reading operations
