@@ -14,6 +14,21 @@ use super::ffi_utils::{FFI_BoolResult, FFI_Fr, FFI_Result, FFI_SecretFr, FFI_Usi
 use crate::prelude::*;
 
 const MAX_CONFIG_SIZE: u64 = 1024 * 1024;
+
+/// Reads the tree config file at `path`, rejecting files larger than [`MAX_CONFIG_SIZE`] bytes.
+fn read_config_file(path: &str) -> std::io::Result<String> {
+    let mut config_str = String::new();
+    File::open(path)?
+        .take(MAX_CONFIG_SIZE + 1)
+        .read_to_string(&mut config_str)?;
+    if config_str.len() as u64 > MAX_CONFIG_SIZE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Config file too large: max {MAX_CONFIG_SIZE} bytes"),
+        ));
+    }
+    Ok(config_str)
+}
 const NO_STATELESS_TREE_ERR: &str = "tree op unsupported on stateless RLN";
 
 pub(crate) enum FFI_RLN_Inner {
@@ -793,23 +808,7 @@ pub fn ffi_rln_new_with_pm_tree(
     let config_str = if config_path.to_str().is_empty() {
         String::new()
     } else {
-        let read_result = File::open(config_path.to_str()).and_then(|mut file| {
-            let metadata = file.metadata()?;
-            if metadata.len() > MAX_CONFIG_SIZE {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!(
-                        "Config file too large: {} bytes (max {} bytes)",
-                        metadata.len(),
-                        MAX_CONFIG_SIZE
-                    ),
-                ));
-            }
-            let mut s = String::new();
-            file.read_to_string(&mut s)?;
-            Ok(s)
-        });
-        match read_result {
+        match read_config_file(config_path.to_str()) {
             Ok(s) => s,
             Err(err) => {
                 return FFI_Result {
@@ -1026,23 +1025,7 @@ pub fn ffi_rln_new_with_pm_tree_poseidon2(
     let config_str = if config_path.to_str().is_empty() {
         String::new()
     } else {
-        let read_result = File::open(config_path.to_str()).and_then(|mut file| {
-            let metadata = file.metadata()?;
-            if metadata.len() > MAX_CONFIG_SIZE {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!(
-                        "Config file too large: {} bytes (max {} bytes)",
-                        metadata.len(),
-                        MAX_CONFIG_SIZE
-                    ),
-                ));
-            }
-            let mut s = String::new();
-            file.read_to_string(&mut s)?;
-            Ok(s)
-        });
-        match read_result {
+        match read_config_file(config_path.to_str()) {
             Ok(s) => s,
             Err(err) => {
                 return FFI_Result {
