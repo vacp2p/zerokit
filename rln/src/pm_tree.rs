@@ -23,6 +23,9 @@ use crate::hashers::{Hasher, Poseidon2Hash, PoseidonHash};
 /// The key used to store the metadata in database.
 const METADATA_KEY: [u8; 8] = *b"metadata";
 
+/// How many times a database held by another handle is opened before giving up.
+const MAX_OPEN_TRIES: u32 = 5;
+
 /// The sled database mode used by the [`PmTreeSledConfig`] backend.
 pub type PmTreeMode = Mode;
 
@@ -71,6 +74,9 @@ impl PmTreeHasher for Poseidon2Hash {
 }
 
 /// A trait for the configuration of [`PmTree`] backends.
+///
+/// `Default` must give a config that opens a new, disposable store (the sled one uses a
+/// temporary directory): [`ZerokitMerkleTree::reset`] opens such a store and drops it.
 pub trait PmTreeBackendConfig: Clone + Default + FromStr {
     /// The tree depth this config expects; rechecked against the requested depth on reload.
     fn tree_depth(&self) -> Option<usize>;
@@ -638,26 +644,17 @@ pub struct SledDB {
 
 impl SledDB {
     fn open_with_tries(config: Config, tries: u32) -> PmtreeResult<Db> {
-        // Gives up after 5 tries: the waits (1 ms, 10 ms, ... 10 s) add up to about 11 seconds
-        if tries >= 5 {
-            return Err(PmtreeError::Database(format!(
-                "Cannot create database: exceeded maximum retry attempts. {config:#?}"
-            )));
-        }
         match config.open() {
             Ok(db) => Ok(db),
-            Err(err) if err.to_string().contains("WouldBlock") => {
-                // try till the fd is freed
-                // sleep for 10^tries milliseconds, then recursively try again
+            // The fd is not freed yet: wait 10^tries ms (1 ms, 10 ms, 100 ms, 1 s) and try again
+            Err(err) if err.to_string().contains("WouldBlock") && tries + 1 < MAX_OPEN_TRIES => {
                 thread::sleep(Duration::from_millis(10u64.pow(tries)));
                 Self::open_with_tries(config, tries + 1)
             }
-            Err(err) => {
-                // On any other error, we return immediately.
-                Err(PmtreeError::Database(format!(
-                    "Cannot create database: {err} {config:#?}"
-                )))
-            }
+            // Any other error, or the last try still blocked: no wait, the error is returned
+            Err(err) => Err(PmtreeError::Database(format!(
+                "Cannot create database: {err} {config:#?}"
+            ))),
         }
     }
 }

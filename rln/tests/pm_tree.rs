@@ -10,6 +10,7 @@ mod test {
             atomic::{AtomicBool, Ordering},
             Mutex,
         },
+        time::{Duration, Instant},
     };
 
     use ark_ff::AdditiveGroup;
@@ -818,6 +819,21 @@ mod test {
         // It still opens with its own hash
         let tree = PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).unwrap();
         assert_eq!(tree.leaves_set(), 1);
+    }
+
+    #[test]
+    fn test_pmtree_open_locked_database_gives_up() {
+        let temp_dir = TempDir::new().unwrap();
+        let config = persistent_config(temp_dir.path().join("test.db"));
+
+        // The first tree keeps the database open
+        let _tree =
+            PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config.clone()).unwrap();
+
+        // A second open fails at the last try, with no wait after it
+        let start = Instant::now();
+        assert!(PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config).is_err());
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
