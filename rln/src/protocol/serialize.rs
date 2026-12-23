@@ -64,6 +64,10 @@ where
 }
 
 /// Deserializes a `Vec<T>` in arkworks' little-endian format, capping the preallocation.
+///
+/// Every `Vec` read from bytes goes through this helper: a derived `CanonicalDeserialize` or
+/// `Vec::<T>::deserialize_*` preallocates from the length prefix and aborts on a forged one.
+// TODO(backlog): drop this copy once arkworks caps the preallocation itself.
 pub(crate) fn deserialize_vec_with_mode<T, R>(
     mut reader: R,
     compress: Compress,
@@ -87,6 +91,19 @@ where
         T::batch_check(values.iter())?;
     }
     Ok(values)
+}
+
+/// Deserializes a `Vec<T>` from compressed little-endian `bytes`, validated, without
+/// preallocating from the length prefix.
+///
+/// Shared by the FFI and WASM boundaries, not part of the public API.
+// TODO(backlog): drop this wrapper together with `deserialize_vec_with_mode`.
+#[doc(hidden)]
+pub fn deserialize_vec_le<T>(bytes: &[u8]) -> Result<Vec<T>, ArkSerializationError>
+where
+    T: CanonicalDeserialize,
+{
+    deserialize_vec_with_mode(bytes, Compress::Yes, Validate::Yes)
 }
 
 /// Big-endian canonical serialization, mirroring arkworks' little-endian `CanonicalSerialize`.
