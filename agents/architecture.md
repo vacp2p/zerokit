@@ -34,8 +34,10 @@ Read it before a task touches this area.
   LAST (`[inputs.., 0]`); Poseidon1 stays circomlib zero-first.
 - Circuit gating: a hash without a matching circuit compiles, but proving refuses it:
   `check_resources` returns `HasherGraphMismatch` (graph outputs != backend hash) or
-  `ZkeyGraphMismatch` (zkey and graph sizes differ). Four depth-20 circuits are
-  embedded (`rln_single`, `rln_multi`, `rln_poseidon2_single`, `rln_poseidon2_multi`).
+  `ZkeyGraphMismatch` (zkey and graph sizes differ). A `user_message_limit` above 2^16 is
+  refused at proving for every graph (`UserMessageLimitTooLarge`): the circuits range-check
+  16 bits. The prover does not verify its own proof. Four depth-20 circuits are embedded
+  (`rln_single`, `rln_multi`, `rln_poseidon2_single`, `rln_poseidon2_multi`).
   pmtree adapters keep the provided `default_leaf`; in `pm_tree.rs` import pmtree's trait as
   `PmTreeHasher` so bare `Hasher` is the facade.
 - `RLNMerkleProof` is the canonical data type `{path_elements, identity_path_index}`;
