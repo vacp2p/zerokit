@@ -1,7 +1,4 @@
-use std::{
-    marker::PhantomData,
-    sync::{atomic::AtomicBool, Arc},
-};
+use std::{marker::PhantomData, sync::Arc};
 
 use ark_groth16::{prepare_verifying_key, PreparedVerifyingKey as ArkPreparedVerifyingKey};
 use zerokit_utils::hasher::ZerokitHasher;
@@ -15,8 +12,6 @@ pub struct ArkGroth16Backend<H> {
     pub(crate) zkey: Arc<Zkey>,
     pub(crate) graph: Arc<Graph>,
     pub(crate) pvk: ArkPreparedVerifyingKey<Curve>,
-    /// Whether a generated proof already verified, so the resources are known to match.
-    pub(crate) resources_verified: Arc<AtomicBool>,
     _hasher: PhantomData<H>,
 }
 
@@ -33,7 +28,6 @@ where
             zkey,
             graph,
             pvk,
-            resources_verified: Arc::new(AtomicBool::new(false)),
             _hasher: PhantomData,
         }
     }

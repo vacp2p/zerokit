@@ -243,7 +243,7 @@ mod test {
             Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
         ));
 
-        // A graph loaded from bytes has no known range, so the proof is checked after proving
+        // A graph loaded from bytes is held to the same range
         let graph = graph_from_raw(
             include_bytes!("../resources/tree_depth_20/rln_single/graph.bin"),
             Some(DEFAULT_TREE_DEPTH),
@@ -253,7 +253,7 @@ mod test {
         let backend = make_backend(default_zkey_single(), &Arc::new(graph));
         assert!(matches!(
             backend.generate_proof(&witness),
-            Err(GenerateProofError::GeneratedProofInvalid)
+            Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
         ));
     }
 

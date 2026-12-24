@@ -22,8 +22,7 @@ const GRAPH_BYTES_MULTI: &[u8] =
 static GRAPH_SINGLE: LazyLock<Arc<Graph>> = LazyLock::new(|| {
     Arc::new(
         graph_from_raw(GRAPH_BYTES_SINGLE, Some(DEFAULT_TREE_DEPTH), None)
-            .expect("Default Single graph must be valid")
-            .with_default_max_user_message_limit(),
+            .expect("Default Single graph must be valid"),
     )
 });
 
@@ -35,8 +34,7 @@ static GRAPH_MULTI: LazyLock<Arc<Graph>> = LazyLock::new(|| {
             Some(DEFAULT_TREE_DEPTH),
             Some(DEFAULT_MAX_OUT),
         )
-        .expect("Default Multi graph must be valid")
-        .with_default_max_user_message_limit(),
+        .expect("Default Multi graph must be valid"),
     )
 });
 
@@ -52,8 +50,7 @@ const GRAPH_BYTES_POSEIDON2_MULTI: &[u8] =
 static GRAPH_POSEIDON2_SINGLE: LazyLock<Arc<Graph>> = LazyLock::new(|| {
     Arc::new(
         graph_from_raw(GRAPH_BYTES_POSEIDON2_SINGLE, Some(DEFAULT_TREE_DEPTH), None)
-            .expect("Default Poseidon2 Single graph must be valid")
-            .with_default_max_user_message_limit(),
+            .expect("Default Poseidon2 Single graph must be valid"),
     )
 });
 
@@ -65,14 +62,9 @@ static GRAPH_POSEIDON2_MULTI: LazyLock<Arc<Graph>> = LazyLock::new(|| {
             Some(DEFAULT_TREE_DEPTH),
             Some(DEFAULT_MAX_OUT),
         )
-        .expect("Default Poseidon2 Multi graph must be valid")
-        .with_default_max_user_message_limit(),
+        .expect("Default Poseidon2 Multi graph must be valid"),
     )
 });
-
-/// Largest `user_message_limit` the embedded circuits range-check (`LIMIT_BIT_SIZE` is 16).
-#[cfg(not(target_arch = "wasm32"))]
-const DEFAULT_MAX_USER_MESSAGE_LIMIT: u64 = 1 << 16;
 
 /// Witness calculator graph.
 ///
@@ -85,16 +77,6 @@ pub struct Graph {
     pub(crate) input_mapping: InputSignalsInfo,
     pub(crate) tree_depth: usize,
     pub(crate) max_out: usize,
-    pub(crate) max_user_message_limit: Option<u64>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Graph {
-    /// Sets the `user_message_limit` range of the embedded circuits
-    fn with_default_max_user_message_limit(mut self) -> Self {
-        self.max_user_message_limit = Some(DEFAULT_MAX_USER_MESSAGE_LIMIT);
-        self
-    }
 }
 
 /// Checks that every node operand, witness signal and input range stays inside the graph
@@ -185,7 +167,6 @@ pub fn graph_from_raw(
         input_mapping,
         tree_depth,
         max_out,
-        max_user_message_limit: None,
     })
 }
 

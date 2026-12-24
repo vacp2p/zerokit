@@ -16,6 +16,9 @@ use crate::{
     },
 };
 
+/// Largest `user_message_limit` the RLN circuits range-check (`LIMIT_BIT_SIZE` is 16).
+const MAX_USER_MESSAGE_LIMIT: u64 = 1 << 16;
+
 /// A data type representing a Merkle proof, used by the [`RLNWitnessInput`] builder functions.
 ///
 /// It is intended for stateless contexts (e.g. WASM) and the FFI boundary. In a stateful context
@@ -260,13 +263,11 @@ impl RLNWitnessInput {
                 ));
             }
         }
-        if let Some(max_limit) = graph.max_user_message_limit {
-            if self.user_message_limit() > Fr::from(max_limit) {
-                return Err(GenerateProofError::UserMessageLimitTooLarge(
-                    self.user_message_limit(),
-                    max_limit,
-                ));
-            }
+        if self.user_message_limit() > Fr::from(MAX_USER_MESSAGE_LIMIT) {
+            return Err(GenerateProofError::UserMessageLimitTooLarge(
+                self.user_message_limit(),
+                MAX_USER_MESSAGE_LIMIT,
+            ));
         }
         Ok(())
     }
@@ -613,13 +614,11 @@ impl RLNPartialWitnessInput {
                 self.identity_path_index.len(),
             ));
         }
-        if let Some(max_limit) = graph.max_user_message_limit {
-            if self.user_message_limit() > Fr::from(max_limit) {
-                return Err(GenerateProofError::UserMessageLimitTooLarge(
-                    self.user_message_limit(),
-                    max_limit,
-                ));
-            }
+        if self.user_message_limit() > Fr::from(MAX_USER_MESSAGE_LIMIT) {
+            return Err(GenerateProofError::UserMessageLimitTooLarge(
+                self.user_message_limit(),
+                MAX_USER_MESSAGE_LIMIT,
+            ));
         }
         Ok(())
     }
