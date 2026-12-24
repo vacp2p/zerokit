@@ -107,7 +107,7 @@ pub(crate) fn calc_witness_partial<I: IntoIterator<Item = (String, Vec<Option<Fr
     res
 }
 
-fn get_inputs_size(nodes: &[Node]) -> usize {
+pub(crate) fn get_inputs_size(nodes: &[Node]) -> usize {
     let mut start = false;
     let mut max_index = 0usize;
     for &node in nodes.iter() {
@@ -120,7 +120,7 @@ fn get_inputs_size(nodes: &[Node]) -> usize {
             break;
         }
     }
-    max_index + 1
+    max_index.saturating_add(1)
 }
 
 fn populate_inputs(

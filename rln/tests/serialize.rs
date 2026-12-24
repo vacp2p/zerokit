@@ -792,4 +792,36 @@ mod test {
             <RLNProof as CanonicalDeserializeMixed>::deserialize(&buf[..buf.len() - 1]).is_err()
         );
     }
+
+    #[test]
+    fn test_oversized_length_prefix_rejected() {
+        // A length prefix larger than the remaining bytes must be rejected in both endiannesses
+        for count in [1u64 << 40, u64::MAX] {
+            let be = count.to_be_bytes();
+            assert!(Vec::<Fr>::deserialize(be.as_slice()).is_err());
+            assert!(Vec::<u8>::deserialize(be.as_slice()).is_err());
+            assert!(Vec::<bool>::deserialize(be.as_slice()).is_err());
+
+            let le = count.to_le_bytes();
+            assert!(RLNMerkleProof::deserialize_compressed(le.as_slice()).is_err());
+            assert!(PartialProof::deserialize_compressed(le.as_slice()).is_err());
+
+            // Multi proof values start with the tag byte 1, followed by the `ys` length prefix
+            let le_values = [&[1u8][..], &le[..]].concat();
+            assert!(RLNProofValues::deserialize_compressed(le_values.as_slice()).is_err());
+            let be_values = [&[1u8][..], &be[..]].concat();
+            assert!(
+                <RLNProofValues as CanonicalDeserializeBE>::deserialize(be_values.as_slice())
+                    .is_err()
+            );
+
+            // Mixed wire format: compressed proof followed by big-endian proof values
+            let mut mixed = Vec::new();
+            make_proof().serialize_compressed(&mut mixed).unwrap();
+            mixed.extend_from_slice(&be_values);
+            assert!(
+                <RLNProof as CanonicalDeserializeMixed>::deserialize(mixed.as_slice()).is_err()
+            );
+        }
+    }
 }

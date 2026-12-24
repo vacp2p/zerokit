@@ -334,6 +334,11 @@ mod test {
             ffi_vec_fr
         );
 
+        // A length prefix larger than the remaining bytes must be rejected
+        let oversized_le = u64::MAX.to_le_bytes().to_vec().into();
+        assert!(ffi_vec_fr_from_bytes_le(&oversized_le).ok.is_none());
+        assert!(ffi_vec_u8_from_bytes_le(&oversized_le).ok.is_none());
+
         let ffi_vec_fr_from_be = match ffi_vec_fr_from_bytes_be(&bytes_be) {
             FFI_Result {
                 ok: Some(ffi_vec_fr),

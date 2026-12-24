@@ -9,9 +9,13 @@ use ark_relations::r1cs::{
     ConstraintMatrices, ConstraintSynthesizer, ConstraintSystem, OptimizationGoal, SynthesisError,
     SynthesisMode,
 };
-use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
+use ark_serialize::{
+    CanonicalDeserialize, CanonicalSerialize, Compress, Read, SerializationError, Valid, Validate,
+};
 use ark_std::{marker::PhantomData, ops::Mul, rand::RngCore, vec::Vec, UniformRand};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::protocol::deserialize_vec_with_mode;
 
 /// A partial assignment (witness).
 ///
@@ -36,7 +40,9 @@ where
 /// Precomputed partial proof elements for a given `PartialAssignment`
 ///
 /// Warning: this has no blinding yet, so sharing it can link the proofs of a member
-#[derive(Debug, Clone, PartialEq, CanonicalSerialize, CanonicalDeserialize)]
+///
+/// `CanonicalDeserialize` is hand-written to cap the `mask` preallocation.
+#[derive(Debug, Clone, PartialEq, CanonicalSerialize)]
 pub struct PartialProof<E: Pairing> {
     /// For each entry in `PartialAssignment::values`.
     pub mask: Vec<bool>,
@@ -48,6 +54,43 @@ pub struct PartialProof<E: Pairing> {
     pub partial_pi_b: E::G2,
     /// partial_pi_c =             sum z_j*\[K_j\]_1
     pub partial_pi_c: E::G1,
+}
+
+impl<E> Valid for PartialProof<E>
+where
+    E: Pairing,
+{
+    fn check(&self) -> Result<(), SerializationError> {
+        self.mask.check()?;
+        self.partial_pi_a.check()?;
+        self.partial_rho.check()?;
+        self.partial_pi_b.check()?;
+        self.partial_pi_c.check()
+    }
+}
+
+impl<E> CanonicalDeserialize for PartialProof<E>
+where
+    E: Pairing,
+{
+    fn deserialize_with_mode<R: Read>(
+        mut reader: R,
+        compress: Compress,
+        validate: Validate,
+    ) -> Result<Self, SerializationError> {
+        let mask = deserialize_vec_with_mode(&mut reader, compress, validate)?;
+        let partial_pi_a = E::G1::deserialize_with_mode(&mut reader, compress, validate)?;
+        let partial_rho = E::G1::deserialize_with_mode(&mut reader, compress, validate)?;
+        let partial_pi_b = E::G2::deserialize_with_mode(&mut reader, compress, validate)?;
+        let partial_pi_c = E::G1::deserialize_with_mode(&mut reader, compress, validate)?;
+        Ok(Self {
+            mask,
+            partial_pi_a,
+            partial_rho,
+            partial_pi_b,
+            partial_pi_c,
+        })
+    }
 }
 
 /// Wrapper API generating partial proofs for ark-Groth16.
