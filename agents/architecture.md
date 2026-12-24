@@ -32,8 +32,9 @@ Read it before a task touches this area.
   tests against circomlibjs, the Nomos vectors and rust-poseidon-bn254-pure pin them. Any
   parameter change must keep those tests green. Poseidon2 is one-shot per arity with the zero
   LAST (`[inputs.., 0]`); Poseidon1 stays circomlib zero-first.
-- Circuit gating: a hash without a matching circuit compiles but cannot produce valid proofs;
-  mixing hash and resources yields `Ok(false)`, pinned by a test. Four depth-20 circuits are
+- Circuit gating: a hash without a matching circuit compiles, but proving refuses it:
+  `check_resources` returns `HasherGraphMismatch` (graph outputs != backend hash) or
+  `ZkeyGraphMismatch` (zkey and graph sizes differ). Four depth-20 circuits are
   embedded (`rln_single`, `rln_multi`, `rln_poseidon2_single`, `rln_poseidon2_multi`).
   pmtree adapters keep the provided `default_leaf`; in `pm_tree.rs` import pmtree's trait as
   `PmTreeHasher` so bare `Hasher` is the facade.
