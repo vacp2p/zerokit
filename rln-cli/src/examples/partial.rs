@@ -58,13 +58,12 @@ struct RLNSystem {
     used_nullifiers: HashMap<Fr, RLNProofValues>,
     local_identities: HashMap<usize, IdentityKeys>,
     partial_proofs: HashMap<usize, CachedPartialProof>,
-    external_nullifier: Fr,
     latest_roots: VecDeque<Fr>,
     pending_registrations: usize,
 }
 
 impl RLNSystem {
-    fn new(external_nullifier: Fr) -> Result<Self> {
+    fn new() -> Result<Self> {
         let full_merkle_tree =
             FullMerkleTree::new(TREE_DEPTH, Fr::default(), FullMerkleConfig::default())?;
         let rln = RLNBuilder::stateful()
@@ -81,7 +80,6 @@ impl RLNSystem {
             used_nullifiers: HashMap::new(),
             local_identities: HashMap::new(),
             partial_proofs: HashMap::new(),
-            external_nullifier,
             latest_roots,
             pending_registrations: 0,
         })
@@ -173,15 +171,11 @@ impl RLNSystem {
         for user_index in indices {
             let identity_keys = &self.local_identities[&user_index];
             let merkle_proof = self.rln.get_merkle_proof(user_index)?;
-            let witness = RLNWitnessInput::new_single()
+            let partial_witness = RLNPartialWitnessInput::new()
                 .identity_secret(identity_keys.identity_secret())
                 .user_message_limit(Fr::from(MESSAGE_LIMIT))
                 .merkle_proof(&merkle_proof)
-                .x(Fr::from(0u64))
-                .external_nullifier(self.external_nullifier)
-                .message_id(Fr::from(0u64))
                 .build()?;
-            let partial_witness = RLNPartialWitnessInput::from(&witness);
             let partial_proof = self.rln.generate_partial_proof(&partial_witness)?;
             self.partial_proofs.insert(
                 user_index,
@@ -332,7 +326,7 @@ fn main() -> Result<()> {
     let rln_epoch = hash_to_field_le(b"epoch");
     let rln_identifier = hash_to_field_le(b"rln-identifier");
     let external_nullifier = Hasher::<PoseidonHash>::hash_pair(rln_epoch, rln_identifier);
-    let mut rln_system = RLNSystem::new(external_nullifier)?;
+    let mut rln_system = RLNSystem::new()?;
     println!("RLN Partial Proof Example:");
     println!("Message Limit: {MESSAGE_LIMIT}");
     println!("----------------------------------");

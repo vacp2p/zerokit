@@ -69,9 +69,15 @@ pub enum WitnessInputSingleError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
     /// The message id was not within the user message limit.
     #[error("Message id ({0}) is not within user_message_limit ({1})")]
     InvalidMessageId(Fr, Fr),
+    /// The signal `x` was zero, which would make the share `y` equal to the identity secret.
+    #[error("Signal cannot be zero")]
+    ZeroSignal,
 }
 
 /// Errors that can occur while constructing an
@@ -86,6 +92,9 @@ pub enum WitnessInputMultiError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
     /// Field `message_ids` was empty.
     #[error("Field `message_ids` must contain at least one message_id")]
     EmptyMessageIds,
@@ -101,6 +110,9 @@ pub enum WitnessInputMultiError {
     /// A message id was not within the user message limit.
     #[error("Message id ({0}) is not within user_message_limit ({1})")]
     InvalidMessageId(Fr, Fr),
+    /// The signal `x` was zero, which would make the share `y` equal to the identity secret.
+    #[error("Signal cannot be zero")]
+    ZeroSignal,
 }
 
 /// Errors that can occur while constructing an
@@ -115,6 +127,9 @@ pub enum PartialWitnessInputError {
         "Field `path_elements` has length {0}, but field `identity_path_index` has length {1}"
     )]
     PathLengthMismatch(usize, usize),
+    /// Field `identity_path_index` contained a value other than `0` or `1`.
+    #[error("Field `identity_path_index` contains {0}, but only 0 and 1 are valid")]
+    InvalidPathIndex(u8),
 }
 
 /// Errors that can occur while constructing an

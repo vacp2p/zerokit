@@ -22,6 +22,12 @@ pub enum GraphReadError {
     MaxOutMismatch { expected: usize, actual: usize },
     #[error("Missing required signal in graph: {0}")]
     MissingSignal(String),
+    #[error("Invalid node in graph: {0}")]
+    InvalidNode(usize),
+    #[error("Invalid witness signal in graph: {0}")]
+    InvalidSignal(usize),
+    #[error("Invalid input range in graph: {0}")]
+    InvalidInput(String),
 }
 
 /// Errors that can occur during witness calculation
