@@ -5,7 +5,7 @@ use std::ops::Deref;
 use js_sys::Uint8Array;
 use rand::{rngs::ThreadRng, thread_rng};
 use rand_chacha::ChaCha20Rng;
-use rln::prelude::*;
+use rln::{prelude::*, protocol::deserialize_vec_le};
 use wasm_bindgen::prelude::*;
 
 // WasmFr
@@ -133,7 +133,7 @@ impl VecWasmFr {
     #[wasm_bindgen(js_name = fromBytesLE)]
     pub fn from_bytes_le(bytes: &Uint8Array) -> Result<VecWasmFr, String> {
         let bytes_vec = bytes.to_vec();
-        Vec::<Fr>::deserialize_compressed(&bytes_vec[..])
+        deserialize_vec_le(&bytes_vec)
             .map(VecWasmFr)
             .map_err(|err| err.to_string())
     }
@@ -223,7 +223,7 @@ impl WasmUint8ArrayUtils {
     #[wasm_bindgen(js_name = fromBytesLE)]
     pub fn from_bytes_le(bytes: &Uint8Array) -> Result<Uint8Array, String> {
         let bytes_vec = bytes.to_vec();
-        Vec::<u8>::deserialize_compressed(&bytes_vec[..])
+        deserialize_vec_le(&bytes_vec)
             .map(|vec_u8| Uint8Array::from(&vec_u8[..]))
             .map_err(|err| err.to_string())
     }
