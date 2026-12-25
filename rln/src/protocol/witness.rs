@@ -16,6 +16,9 @@ use crate::{
     },
 };
 
+/// Largest `user_message_limit` the RLN circuits range-check (`LIMIT_BIT_SIZE` is 16).
+const MAX_USER_MESSAGE_LIMIT: u64 = 1 << 16;
+
 /// A data type representing a Merkle proof, used by the [`RLNWitnessInput`] builder functions.
 ///
 /// It is intended for stateless contexts (e.g. WASM) and the FFI boundary. In a stateful context
@@ -220,7 +223,7 @@ impl RLNWitnessInput {
 
 impl RLNWitnessInput {
     /// Checks that the witness dimensions match the `graph` circuit: path lengths against the
-    /// tree depth, and message-id slot counts against `max_out`.
+    /// tree depth, message-id slot counts against `max_out`, and the limit against its range.
     pub(crate) fn validate_against_graph(&self, graph: &Graph) -> Result<(), GenerateProofError> {
         let (path_len, index_len) = match self {
             Self::Single(w) => (w.path_elements.len(), w.identity_path_index.len()),
@@ -259,6 +262,12 @@ impl RLNWitnessInput {
                     w.selector_used.len(),
                 ));
             }
+        }
+        if self.user_message_limit() > Fr::from(MAX_USER_MESSAGE_LIMIT) {
+            return Err(GenerateProofError::UserMessageLimitTooLarge(
+                self.user_message_limit(),
+                MAX_USER_MESSAGE_LIMIT,
+            ));
         }
         Ok(())
     }
@@ -591,7 +600,7 @@ impl RLNPartialWitnessInput {
         Ok(partial)
     }
 
-    /// Checks that the partial witness path lengths match the `graph` circuit tree depth.
+    /// Checks the partial witness against the `graph` circuit: path lengths and limit range.
     pub(crate) fn validate_against_graph(&self, graph: &Graph) -> Result<(), GenerateProofError> {
         if self.path_elements.len() != graph.tree_depth {
             return Err(GenerateProofError::PathElementsLengthMismatch(
@@ -603,6 +612,12 @@ impl RLNPartialWitnessInput {
             return Err(GenerateProofError::IdentityPathIndexLengthMismatch(
                 graph.tree_depth,
                 self.identity_path_index.len(),
+            ));
+        }
+        if self.user_message_limit() > Fr::from(MAX_USER_MESSAGE_LIMIT) {
+            return Err(GenerateProofError::UserMessageLimitTooLarge(
+                self.user_message_limit(),
+                MAX_USER_MESSAGE_LIMIT,
             ));
         }
         Ok(())

@@ -88,6 +88,32 @@ pub trait RLNPartialZkProof: RLNZkProof {
     ) -> Result<(Self::Proof, Self::Values), Self::FinishProofError>;
 }
 
+impl<H> ArkGroth16Backend<H>
+where
+    H: ZerokitHasher<Scalar = Fr>,
+{
+    /// Checks that the zkey and the graph have the sizes of one circuit, and that the graph
+    /// computes the protocol hash of the backend.
+    fn check_resources(
+        &self,
+        full_assignment: &[Fr],
+        public_inputs: &[Fr],
+    ) -> Result<(), GenerateProofError> {
+        // The constant `1` is counted in both variable counts.
+        let matrices = &self.zkey.1;
+        let instance_end = matrices.num_instance_variables;
+        if instance_end != public_inputs.len() + 1
+            || full_assignment.len() != instance_end - 1 + matrices.num_witness_variables
+        {
+            return Err(GenerateProofError::ZkeyGraphMismatch);
+        }
+        if full_assignment[1..instance_end] != *public_inputs {
+            return Err(GenerateProofError::HasherGraphMismatch);
+        }
+        Ok(())
+    }
+}
+
 impl<H> RLNZkProof for ArkGroth16Backend<H>
 where
     H: ZerokitHasher<Scalar = Fr>,
@@ -105,8 +131,10 @@ where
     ) -> Result<(Self::Proof, Self::Values), Self::GenerateProofError> {
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
+        let public_inputs = values.public_inputs();
 
         let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
+        self.check_resources(&full_assignment, &public_inputs)?;
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);
@@ -129,24 +157,14 @@ where
         proof: &Self::Proof,
         values: &Self::Values,
     ) -> Result<bool, Self::VerifyProofError> {
-        let public_inputs: Vec<Fr> = match values {
-            RLNProofValues::Single(v) => {
-                vec![v.y, v.root, v.nullifier, v.x, v.external_nullifier]
-            }
-            RLNProofValues::Multi(v) => {
-                let mut inputs =
-                    Vec::with_capacity(v.ys.len() + v.nullifiers.len() + v.selector_used.len() + 3);
-                inputs.extend_from_slice(&v.ys);
-                inputs.push(v.root);
-                inputs.extend_from_slice(&v.nullifiers);
-                inputs.push(v.x);
-                inputs.push(v.external_nullifier);
-                for &used in &v.selector_used {
-                    inputs.push(Fr::from(used));
-                }
-                inputs
-            }
-        };
+        let public_inputs = values.public_inputs();
+        let expected_count = self.pvk.vk.gamma_abc_g1.len() - 1;
+        if public_inputs.len() != expected_count {
+            return Err(VerifyProofError::PublicInputCountMismatch(
+                expected_count,
+                public_inputs.len(),
+            ));
+        }
         let verified =
             Groth16::<_, CircomReduction>::verify_proof(&self.pvk, proof, &public_inputs)?;
 
@@ -172,6 +190,14 @@ where
         let mut partial_assignment = witness.calc_witness_partial(&self.graph)?;
         partial_assignment.drain(..1);
 
+        // A graph of another circuit gives a witness of another length than the zkey expects
+        let proving_key = &self.zkey.0;
+        if partial_assignment.len() + 1
+            != proving_key.vk.gamma_abc_g1.len() + proving_key.l_query.len()
+        {
+            return Err(GenerateProofError::ZkeyGraphMismatch);
+        }
+
         let partial_proof = Groth16Partial::<_, CircomReduction>::prove_partial(
             &self.zkey.0,
             &PartialAssignment::new(partial_assignment),
@@ -187,8 +213,10 @@ where
     ) -> Result<(Self::Proof, Self::Values), Self::FinishProofError> {
         witness.validate_against_graph(&self.graph)?;
         let values = RLNProofValues::from_witness::<Self::Hasher>(witness);
+        let public_inputs = values.public_inputs();
 
         let full_assignment = Zeroizing::new(witness.calc_witness(&self.graph)?);
+        self.check_resources(&full_assignment, &public_inputs)?;
 
         let mut rng = thread_rng();
         let r = Fr::rand(&mut rng);
