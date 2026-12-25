@@ -381,7 +381,7 @@ where
     let prover = cs.borrow().ok_or(SynthesisError::MissingCS)?;
     let full_assignment = [
         prover.instance_assignment.as_slice()[1..].to_vec(),
-        prover.witness_assignment.as_slice().to_vec(),
+        prover.witness_assignment.to_vec(),
     ]
     .concat();
 
