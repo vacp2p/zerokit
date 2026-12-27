@@ -103,7 +103,24 @@ pub fn hash_to_field_be(signal: &[u8]) -> Fr {
 
 #[cfg(test)]
 mod test {
+    use num_bigint::BigUint;
+
     use super::*;
+
+    #[test]
+    fn test_hash_to_field_against_keccak_vector() {
+        // Keccak-256("abc"), a published test vector, read as an integer in each byte order
+        let digest = BigUint::parse_bytes(
+            b"4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+            16,
+        )
+        .unwrap();
+        assert_eq!(hash_to_field_be(b"abc"), Fr::from(digest.clone()));
+        assert_eq!(
+            hash_to_field_le(b"abc"),
+            Fr::from(BigUint::from_bytes_le(&digest.to_bytes_be()))
+        );
+    }
 
     #[test]
     fn test_poseidon_hash_against_circomlibjs_impl() {

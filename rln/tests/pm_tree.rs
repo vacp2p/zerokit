@@ -244,6 +244,22 @@ mod test {
     }
 
     #[test]
+    fn test_pmtree_config_depth_mismatch() {
+        // The depth written in the config must be the depth asked for
+        let config = PmTreeSledConfig::new()
+            .tree_depth(TEST_DEPTH + 1)
+            .temporary(true)
+            .build()
+            .unwrap();
+        assert!(matches!(
+            PmTree::<SledDB, PoseidonHash>::new(TEST_DEPTH, Fr::ZERO, config),
+            Err(PmTreeError::MerkleTree(
+                ZerokitMerkleTreeError::DepthMismatch
+            ))
+        ));
+    }
+
+    #[test]
     fn test_pmtree_reload_rebuilds_empty_leaves_cache() {
         let temp_dir = TempDir::new().unwrap();
         let db_path = temp_dir.path().join("test.db");
@@ -561,6 +577,24 @@ mod test {
                 ZerokitMerkleTreeError::LevelOutOfBounds
             ))
         ));
+        assert!(matches!(
+            tree.get_subtree_root(TEST_DEPTH, tree.capacity()),
+            Err(PmTreeError::MerkleTree(
+                ZerokitMerkleTreeError::LeafIndexOutOfBounds
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_pmtree_set_range_past_capacity() {
+        let mut tree = PmTree::<SledDB, PoseidonHash>::default(2).unwrap();
+        // The second leaf falls past the last index
+        assert!(matches!(
+            tree.set_range(3, [Fr::from(1), Fr::from(2)].into_iter()),
+            Err(PmTreeError::MerkleTree(
+                ZerokitMerkleTreeError::RangeTooLarge
+            ))
+        ));
     }
 
     #[test]
@@ -792,6 +826,16 @@ mod test {
         assert_eq!(tree.get(0).unwrap(), Fr::from(7));
         assert_eq!(tree.get(2).unwrap(), Fr::ZERO);
         assert_eq!(tree.metadata().unwrap(), b"metadata");
+    }
+
+    #[test]
+    fn test_pmtree_reset_clears_empty_leaves_indices() {
+        let mut tree = PmTree::<SledDB, PoseidonHash>::default(TEST_DEPTH).unwrap();
+        tree.set_range(0, (1..4u8).map(Fr::from)).unwrap();
+        tree.reset().unwrap();
+        // Only the last leaf is set again: the three before it are empty
+        tree.set(3, Fr::from(4)).unwrap();
+        assert_eq!(tree.get_empty_leaves_indices(), vec![0, 1, 2]);
     }
 
     #[test]

@@ -497,17 +497,18 @@ mod test {
 
     #[test]
     fn test_witness_invalid_tag_rejected() {
-        let w = make_witness_input_single();
+        // An unknown tag is refused whichever mode the payload is in
+        for w in [make_witness_input_single(), make_witness_input_multi()] {
+            let mut be_buf = Vec::new();
+            w.serialize(&mut be_buf).unwrap();
+            be_buf[0] = 99;
+            assert!(RLNWitnessInput::deserialize(be_buf.as_slice()).is_err());
 
-        let mut be_buf = Vec::new();
-        w.serialize(&mut be_buf).unwrap();
-        be_buf[0] = 99; // unknown tag
-        assert!(RLNWitnessInput::deserialize(be_buf.as_slice()).is_err());
-
-        let mut le_buf = Vec::new();
-        w.serialize_compressed(&mut le_buf).unwrap();
-        le_buf[0] = 99; // unknown tag
-        assert!(RLNWitnessInput::deserialize_compressed(le_buf.as_slice()).is_err());
+            let mut le_buf = Vec::new();
+            w.serialize_compressed(&mut le_buf).unwrap();
+            le_buf[0] = 99;
+            assert!(RLNWitnessInput::deserialize_compressed(le_buf.as_slice()).is_err());
+        }
     }
 
     #[test]

@@ -312,7 +312,7 @@ mod test {
             .set_range(0, [10, 20].map(TestFr::from).into_iter())
             .unwrap();
         assert!(matches!(
-            tree_full.override_range(0, std::iter::once(TestFr::from(5)), [5usize]),
+            tree_full.override_range(0, std::iter::once(TestFr::from(5)), [2usize]),
             Err(ZerokitMerkleTreeError::InvalidRemoveIndex)
         ));
 
@@ -454,7 +454,7 @@ mod test {
             .set_range(0, [10, 20].map(TestFr::from).into_iter())
             .unwrap();
         assert!(matches!(
-            tree_opt.override_range(0, std::iter::once(TestFr::from(5)), [5usize]),
+            tree_opt.override_range(0, std::iter::once(TestFr::from(5)), [2usize]),
             Err(ZerokitMerkleTreeError::InvalidRemoveIndex)
         ));
 
@@ -623,6 +623,24 @@ mod test {
             .set_range(2, [default_leaf, leaves[0]].into_iter())
             .unwrap();
         assert_eq!(tree_opt.get_empty_leaves_indices(), vec![1, 2]);
+    }
+
+    #[test]
+    fn test_reset_clears_empty_leaves_indices() {
+        let leaves = [1, 2, 3].map(TestFr::from);
+
+        let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        tree_full.set_range(0, leaves.into_iter()).unwrap();
+        tree_full.reset().unwrap();
+        // Only the last leaf is set again: the three before it are empty
+        tree_full.set(3, TestFr::from(4)).unwrap();
+        assert_eq!(tree_full.get_empty_leaves_indices(), vec![0, 1, 2]);
+
+        let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
+        tree_opt.set_range(0, leaves.into_iter()).unwrap();
+        tree_opt.reset().unwrap();
+        tree_opt.set(3, TestFr::from(4)).unwrap();
+        assert_eq!(tree_opt.get_empty_leaves_indices(), vec![0, 1, 2]);
     }
 
     #[test]
@@ -803,6 +821,16 @@ mod test {
             tree_opt.verify(&leaf, &short_proof),
             Err(ZerokitMerkleTreeError::InvalidMerkleProof)
         ));
+
+        // The full tree: a proof of a deeper tree has one element too many
+        let tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        let long_proof = default_full_merkle_tree(DEFAULT_DEPTH + 1)
+            .proof(0)
+            .unwrap();
+        assert!(matches!(
+            tree_full.verify(&leaf, &long_proof),
+            Err(ZerokitMerkleTreeError::InvalidMerkleProof)
+        ));
     }
 
     #[test]
@@ -884,8 +912,32 @@ mod test {
         let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
         let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
         let out_of_bounds = tree_full.capacity();
-        assert!(tree_full.set(out_of_bounds, TestFr::from(1u32)).is_err());
-        assert!(tree_opt.set(out_of_bounds, TestFr::from(1u32)).is_err());
+        assert!(matches!(
+            tree_full.set(out_of_bounds, TestFr::from(1u32)),
+            Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds)
+        ));
+        assert!(matches!(
+            tree_opt.set(out_of_bounds, TestFr::from(1u32)),
+            Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds)
+        ));
+    }
+
+    #[test]
+    fn test_set_range_past_capacity() {
+        let mut tree_full = default_full_merkle_tree(DEFAULT_DEPTH);
+        let mut tree_opt = default_optimal_merkle_tree(DEFAULT_DEPTH);
+        let start = tree_full.capacity() - 1;
+        let leaves = [1, 2].map(TestFr::from);
+
+        // The second leaf falls past the last index
+        assert!(matches!(
+            tree_full.set_range(start, leaves.into_iter()),
+            Err(ZerokitMerkleTreeError::RangeTooLarge)
+        ));
+        assert!(matches!(
+            tree_opt.set_range(start, leaves.into_iter()),
+            Err(ZerokitMerkleTreeError::RangeTooLarge)
+        ));
     }
 
     #[test]
@@ -900,6 +952,15 @@ mod test {
         // Index past capacity.
         assert!(tree_full.get_subtree_root(depth, capacity).is_err());
         assert!(tree_opt.get_subtree_root(depth, capacity).is_err());
+        // Above the leaf level the index is still checked as a leaf index
+        assert!(matches!(
+            tree_full.get_subtree_root(1, capacity),
+            Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds)
+        ));
+        assert!(matches!(
+            tree_opt.get_subtree_root(1, capacity),
+            Err(ZerokitMerkleTreeError::LeafIndexOutOfBounds)
+        ));
     }
 
     #[test]
@@ -912,8 +973,14 @@ mod test {
             tree_opt.update_next(TestFr::from(i)).unwrap();
         }
         assert_eq!(tree_full.leaves_set(), tree_full.capacity());
-        assert!(tree_full.update_next(TestFr::from(99u32)).is_err());
-        assert!(tree_opt.update_next(TestFr::from(99u32)).is_err());
+        assert!(matches!(
+            tree_full.update_next(TestFr::from(99u32)),
+            Err(ZerokitMerkleTreeError::RangeTooLarge)
+        ));
+        assert!(matches!(
+            tree_opt.update_next(TestFr::from(99u32)),
+            Err(ZerokitMerkleTreeError::RangeTooLarge)
+        ));
     }
 
     #[test]

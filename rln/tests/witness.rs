@@ -379,7 +379,10 @@ mod test {
             .merkle_proof(random_merkle_proof(DEFAULT_TREE_DEPTH + 1))
             .build()
             .unwrap();
-        assert!(rln.generate_partial_proof(&partial_witness).is_err());
+        assert!(matches!(
+            rln.generate_partial_proof(&partial_witness),
+            Err(GenerateProofError::PathElementsLengthMismatch(_, _))
+        ));
     }
 
     #[test]
@@ -404,6 +407,9 @@ mod test {
             .message_id(Fr::from(1))
             .build()
             .unwrap();
-        assert!(rln.finish_proof(&partial_proof, &bad_witness).is_err());
+        assert!(matches!(
+            rln.finish_proof(&partial_proof, &bad_witness),
+            Err(GenerateProofError::PathElementsLengthMismatch(_, _))
+        ));
     }
 }
