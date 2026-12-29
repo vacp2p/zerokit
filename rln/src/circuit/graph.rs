@@ -301,13 +301,19 @@ mod test {
 
     #[test]
     fn test_missing_signal_rejected() {
-        let single = graph_from_raw(GRAPH_BYTES_SINGLE, None, None).unwrap();
-        assert!(single.input_mapping.contains_key("pathElements"));
-        assert!(single.input_mapping.contains_key("messageId"));
-
-        let multi = graph_from_raw(GRAPH_BYTES_MULTI, None, None).unwrap();
-        assert!(multi.input_mapping.contains_key("pathElements"));
-        assert!(multi.input_mapping.contains_key("messageId"));
+        // The embedded graph, serialized again without one required input, must fail to load
+        let (nodes, signals, input_mapping) =
+            deserialize_witnesscalc_graph(std::io::Cursor::new(GRAPH_BYTES_SINGLE)).unwrap();
+        for name in ["pathElements", "messageId"] {
+            let mut mapping = input_mapping.clone();
+            mapping.remove(name);
+            let mut graph_data = Vec::new();
+            serialize_witnesscalc_graph(&mut graph_data, &nodes, &signals, &mapping).unwrap();
+            assert!(matches!(
+                graph_from_raw(&graph_data, None, None),
+                Err(GraphReadError::MissingSignal(signal)) if signal == name
+            ));
+        }
     }
 
     #[test]

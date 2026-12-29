@@ -465,7 +465,7 @@ fn u_lt(a: &U256, b: &U256) -> U256 {
 
 #[cfg(test)]
 mod test {
-    use std::{ops::Div, str::FromStr};
+    use std::str::FromStr;
 
     use ruint::uint;
     use serde_json;
@@ -702,21 +702,5 @@ mod test {
         assert_eq!(bit_or(a, b).unwrap(), Fr::from(7u64));
         assert_eq!(bit_xor(a, b).unwrap(), Fr::from(6u64));
         assert_eq!(bit_and(a, b).unwrap(), Fr::from(1u64));
-    }
-
-    #[test]
-    fn test_x() {
-        let x = M.div(uint!(2_U256));
-
-        println!("x: {:?}", x.as_limbs());
-        println!("x: {M}");
-    }
-
-    #[test]
-    fn test_2() {
-        let nodes: Vec<Node> = vec![];
-        // let node = nodes[0];
-        let node = nodes.first();
-        println!("{node:?}");
     }
 }
