@@ -556,4 +556,34 @@ mod test {
             "expected LengthMismatch, got: {err:?}"
         );
     }
+
+    #[test]
+    fn test_recover_secret_multi_multi_checks_both_sides() {
+        // The nullifiers match, so an unchecked side would index its empty `ys` and panic
+        let malformed = RLNProofValues::Multi(RLNProofValuesMulti {
+            root: Fr::from(1u64),
+            x: Fr::from(7u64),
+            external_nullifier: Fr::from(9u64),
+            ys: vec![],
+            nullifiers: vec![Fr::from(42u64)],
+            selector_used: vec![true],
+        });
+        let well_formed = RLNProofValues::Multi(RLNProofValuesMulti {
+            root: Fr::from(1u64),
+            x: Fr::from(5u64),
+            external_nullifier: Fr::from(9u64),
+            ys: vec![Fr::from(3u64)],
+            nullifiers: vec![Fr::from(42u64)],
+            selector_used: vec![true],
+        });
+
+        for (a, b) in [(&malformed, &well_formed), (&well_formed, &malformed)] {
+            assert!(matches!(
+                a.recover_secret(b),
+                Err(RecoverSecretError::InvalidProofValues(
+                    ProofValuesMultiError::LengthMismatch(..)
+                ))
+            ));
+        }
+    }
 }

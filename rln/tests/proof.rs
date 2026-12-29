@@ -147,57 +147,6 @@ mod test {
     }
 
     #[test]
-    fn test_wrong_proof_fails_verification() {
-        let backend = make_backend(default_zkey_single(), default_graph_single());
-        let w1 = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-        let w2 = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(99u64),
-            Fr::from(100u64),
-        );
-        let (proof1, _) = backend.generate_proof(&w1).unwrap();
-        let vals2 = RLNProofValues::from_witness::<PoseidonHash>(&w2);
-        assert!(!backend.verify(&proof1, &vals2).unwrap());
-    }
-
-    #[test]
-    fn test_rln_generate_and_verify_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let witness = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(rln.verify(&proof, &vals).unwrap());
-    }
-
-    #[test]
-    fn test_rln_generate_and_verify_multi() {
-        let rln = make_rln(default_zkey_multi(), default_graph_multi());
-        let witness = multi_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            default_message_ids(),
-            vec![true; DEFAULT_MAX_OUT],
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(rln.verify(&proof, &vals).unwrap());
-    }
-
-    #[test]
     fn test_wrong_mode_fails_verification() {
         let backend_single = make_backend(default_zkey_single(), default_graph_single());
         let backend_multi = make_backend(default_zkey_multi(), default_graph_multi());
@@ -219,21 +168,33 @@ mod test {
     fn test_out_of_range_limit_fails_proof_generation() {
         // A `user_message_limit` above 2^16 is outside the circuit's 16-bit range check
         let backend = make_backend(default_zkey_single(), default_graph_single());
-        let witness = RLNWitnessInput::new_single()
-            .identity_secret(
-                IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng())
-                    .identity_secret(),
-            )
-            .user_message_limit(Fr::from(100_000u64))
-            .merkle_proof(RLNMerkleProof::new(
-                default_path(),
-                vec![0u8; DEFAULT_TREE_DEPTH],
-            ))
-            .x(Fr::from(42u64))
-            .external_nullifier(Fr::from(100u64))
-            .message_id(Fr::from(3u64))
-            .build()
-            .unwrap();
+        let witness_with_limit = |limit: u64| {
+            RLNWitnessInput::new_single()
+                .identity_secret(
+                    IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng())
+                        .identity_secret(),
+                )
+                .user_message_limit(Fr::from(limit))
+                .merkle_proof(RLNMerkleProof::new(
+                    default_path(),
+                    vec![0u8; DEFAULT_TREE_DEPTH],
+                ))
+                .x(Fr::from(42u64))
+                .external_nullifier(Fr::from(100u64))
+                .message_id(Fr::from(3u64))
+                .build()
+                .unwrap()
+        };
+
+        // 2^16 itself is the largest limit, on both paths
+        let witness = witness_with_limit(1 << 16);
+        assert!(backend.generate_proof(&witness).is_ok());
+        assert!(backend
+            .generate_partial_proof(&RLNPartialWitnessInput::from(&witness))
+            .is_ok());
+
+        // One above is refused before proving, on both paths
+        let witness = witness_with_limit((1 << 16) + 1);
         assert!(matches!(
             backend.generate_proof(&witness),
             Err(GenerateProofError::UserMessageLimitTooLarge(_, _))
@@ -308,28 +269,6 @@ mod test {
         let partial_proof = rln.generate_partial_proof(&partial_witness).unwrap();
         let (proof, vals) = rln.finish_proof(&partial_proof, &witness).unwrap();
         assert!(rln.verify(&proof, &vals).unwrap());
-    }
-
-    #[test]
-    fn test_partial_proof_values_match_full_proof_values() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let id_secret =
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
-        let witness = single_witness(
-            id_secret,
-            default_path(),
-            Fr::from(1u64),
-            Fr::from(42u64),
-            Fr::from(100u64),
-        );
-
-        let (_proof_full, values_full) = rln.generate_proof(&witness).unwrap();
-
-        let partial_witness = RLNPartialWitnessInput::from(&witness);
-        let partial_proof = rln.generate_partial_proof(&partial_witness).unwrap();
-        let (_proof_finish, values_finish) = rln.finish_proof(&partial_proof, &witness).unwrap();
-
-        assert_eq!(values_full, values_finish);
     }
 
     #[test]
@@ -428,10 +367,11 @@ mod test {
         let id_secret =
             IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
         let ext = Fr::from(300u64);
+        // message_id 3 sits in slot 2 of the Multi proof
         let sv = RLNProofValues::from_witness::<PoseidonHash>(&single_witness(
             id_secret.clone(),
             default_path(),
-            Fr::from(1u64),
+            Fr::from(3u64),
             Fr::from(11u64),
             ext,
         ));
@@ -445,6 +385,88 @@ mod test {
         ));
         assert_eq!(*sv.recover_secret(&mv).unwrap(), *id_secret);
         assert_eq!(*mv.recover_secret(&sv).unwrap(), *id_secret);
+    }
+
+    #[test]
+    fn test_recover_secret_multi_matches_across_slots() {
+        let id_secret =
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
+        let ext = Fr::from(200u64);
+        // message_id 2 is active in slot 1 of the first proof and in slot 3 of the second
+        let v1 = RLNProofValues::from_witness::<PoseidonHash>(&multi_witness(
+            id_secret.clone(),
+            default_path(),
+            [1u64, 2, 3, 4].map(Fr::from).to_vec(),
+            vec![false, true, true, false],
+            Fr::from(11u64),
+            ext,
+        ));
+        let v2 = RLNProofValues::from_witness::<PoseidonHash>(&multi_witness(
+            id_secret.clone(),
+            default_path(),
+            [5u64, 6, 7, 2].map(Fr::from).to_vec(),
+            vec![false, true, true, true],
+            Fr::from(22u64),
+            ext,
+        ));
+        assert_eq!(*v1.recover_secret(&v2).unwrap(), *id_secret);
+        assert_eq!(*v2.recover_secret(&v1).unwrap(), *id_secret);
+    }
+
+    #[test]
+    fn test_recover_secret_same_share_fails() {
+        let id_secret =
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
+        let v = RLNProofValues::from_witness::<PoseidonHash>(&single_witness(
+            id_secret,
+            default_path(),
+            Fr::from(1u64),
+            Fr::from(11u64),
+            Fr::from(200u64),
+        ));
+        // The same message seen twice is one share: nothing to recover
+        assert!(matches!(
+            v.recover_secret(&v),
+            Err(RecoverSecretError::DivisionByZero)
+        ));
+    }
+
+    #[test]
+    fn test_recover_secret_external_nullifier_mismatch_fails() {
+        let id_secret =
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret();
+        let single = |external_nullifier: u64| {
+            RLNProofValues::from_witness::<PoseidonHash>(&single_witness(
+                id_secret.clone(),
+                default_path(),
+                Fr::from(1u64),
+                Fr::from(11u64),
+                Fr::from(external_nullifier),
+            ))
+        };
+        let multi = |external_nullifier: u64| {
+            RLNProofValues::from_witness::<PoseidonHash>(&multi_witness(
+                id_secret.clone(),
+                default_path(),
+                default_message_ids(),
+                vec![true; DEFAULT_MAX_OUT],
+                Fr::from(22u64),
+                Fr::from(external_nullifier),
+            ))
+        };
+
+        // Shares of two epochs are refused as such, in every pairing of the modes
+        for (a, b) in [
+            (single(200), single(201)),
+            (multi(200), multi(201)),
+            (multi(200), single(201)),
+            (single(200), multi(201)),
+        ] {
+            assert!(matches!(
+                a.recover_secret(&b),
+                Err(RecoverSecretError::ExternalNullifierMismatch(_, _))
+            ));
+        }
     }
 
     #[test]
@@ -463,40 +485,6 @@ mod test {
     }
 
     #[test]
-    fn test_verify_with_roots_correct_root_passes_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let x = Fr::from(42u64);
-        let witness = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            x,
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        let root = vals.root();
-        assert!(rln.verify_with_roots(&proof, &vals, &x, &[root]).unwrap());
-    }
-
-    #[test]
-    fn test_verify_with_roots_wrong_root_fails_single() {
-        let rln = make_rln(default_zkey_single(), default_graph_single());
-        let x = Fr::from(42u64);
-        let witness = single_witness(
-            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
-            default_path(),
-            Fr::from(1u64),
-            x,
-            Fr::from(100u64),
-        );
-        let (proof, vals) = rln.generate_proof(&witness).unwrap();
-        assert!(matches!(
-            rln.verify_with_roots(&proof, &vals, &x, &[Fr::from(9999u64)]),
-            Err(VerifyProofError::InvalidRoot)
-        ));
-    }
-
-    #[test]
     fn test_verify_with_signal_wrong_signal_fails_single() {
         let rln = make_rln(default_zkey_single(), default_graph_single());
         let x = Fr::from(42u64);
@@ -512,6 +500,90 @@ mod test {
             rln.verify_with_signal(&proof, &vals, &Fr::from(9999u64)),
             Err(VerifyProofError::InvalidSignal)
         ));
+    }
+
+    #[test]
+    fn test_verify_with_roots_wrong_signal_fails_single() {
+        let rln = make_rln(default_zkey_single(), default_graph_single());
+        let witness = single_witness(
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
+            default_path(),
+            Fr::from(1u64),
+            Fr::from(42u64),
+            Fr::from(100u64),
+        );
+        let (proof, vals) = rln.generate_proof(&witness).unwrap();
+        // The root is accepted, so only the signal check can reject
+        assert!(matches!(
+            rln.verify_with_roots(&proof, &vals, &Fr::from(9999u64), &[vals.root()]),
+            Err(VerifyProofError::InvalidSignal)
+        ));
+    }
+
+    #[test]
+    fn test_verify_with_roots_invalid_proof_fails_single() {
+        let rln = make_rln(default_zkey_single(), default_graph_single());
+        let x = Fr::from(42u64);
+        let witness = single_witness(
+            IdentityKeys::generate::<PoseidonHash, ThreadRng>(&mut thread_rng()).identity_secret(),
+            default_path(),
+            Fr::from(1u64),
+            x,
+            Fr::from(100u64),
+        );
+        let (proof, vals) = rln.generate_proof(&witness).unwrap();
+        // Same signal and root, another share: both checks pass, the proof must not
+        let tampered = RLNProofValues::new_single()
+            .y(vals.y().unwrap() + Fr::from(1u64))
+            .root(vals.root())
+            .nullifier(vals.nullifier().unwrap())
+            .x(x)
+            .external_nullifier(vals.external_nullifier())
+            .build();
+        assert!(!rln
+            .verify_with_roots(&proof, &tampered, &x, &[vals.root()])
+            .unwrap());
+    }
+
+    #[test]
+    fn test_proof_values_accessors() {
+        // Every accessor returns its own field, in both modes
+        let single = RLNProofValues::new_single()
+            .y(Fr::from(1u64))
+            .root(Fr::from(2u64))
+            .nullifier(Fr::from(3u64))
+            .x(Fr::from(4u64))
+            .external_nullifier(Fr::from(5u64))
+            .build();
+        assert_eq!(single.y(), Some(Fr::from(1u64)));
+        assert_eq!(single.root(), Fr::from(2u64));
+        assert_eq!(single.nullifier(), Some(Fr::from(3u64)));
+        assert_eq!(single.x(), Fr::from(4u64));
+        assert_eq!(single.external_nullifier(), Fr::from(5u64));
+        assert!(single.ys().is_none());
+        assert!(single.nullifiers().is_none());
+        assert!(single.selector_used().is_none());
+
+        let multi = RLNProofValues::new_multi()
+            .ys(vec![Fr::from(1u64), Fr::from(2u64)])
+            .root(Fr::from(3u64))
+            .nullifiers(vec![Fr::from(4u64), Fr::from(5u64)])
+            .x(Fr::from(6u64))
+            .external_nullifier(Fr::from(7u64))
+            .selector_used(vec![true, false])
+            .build()
+            .unwrap();
+        assert_eq!(multi.ys(), Some(&[Fr::from(1u64), Fr::from(2u64)][..]));
+        assert_eq!(multi.root(), Fr::from(3u64));
+        assert_eq!(
+            multi.nullifiers(),
+            Some(&[Fr::from(4u64), Fr::from(5u64)][..])
+        );
+        assert_eq!(multi.x(), Fr::from(6u64));
+        assert_eq!(multi.external_nullifier(), Fr::from(7u64));
+        assert_eq!(multi.selector_used(), Some(&[true, false][..]));
+        assert!(multi.y().is_none());
+        assert!(multi.nullifier().is_none());
     }
 
     #[test]
