@@ -39,8 +39,6 @@ where
 
 /// Precomputed partial proof elements for a given `PartialAssignment`
 ///
-/// Warning: this has no blinding yet, so sharing it can link the proofs of a member
-///
 /// `CanonicalDeserialize` is hand-written to cap the `mask` preallocation.
 #[derive(Debug, Clone, PartialEq, CanonicalSerialize)]
 pub struct PartialProof<E: Pairing> {
